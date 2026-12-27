@@ -20,11 +20,13 @@ import {
 import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
 import {
   createRules,
+  gateRefusal,
   invalidPolicy,
   loadPolicy,
   markForReview,
   noteUnqueued,
-  refusal
+  refusal,
+  settles
 } from './policy.js';
 import { UnknownProject, resolveFilters, resolveLabels } from './projects.js';
 import {
@@ -149,6 +151,28 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
       body = structuredClone(body);
       markForReview(rules, body, actor);
       noteUnqueued(rules, operation, body, actor);
+    }
+    // Only a write that could settle a gate reads the policy and the issue.
+    if (settles(method, path, body).length) {
+      const reason = await gateRefusal(
+        await policy(),
+        method,
+        path,
+        body,
+        async (id) => {
+          try {
+            return await gateway('show', actor, {
+              method: 'GET',
+              path: '/issues/' + encodeURIComponent(id)
+            });
+          } catch (error) {
+            // Core answers for an issue that is not there.
+            if (error instanceof ToolError && error.status === 404) return;
+            throw error;
+          }
+        }
+      );
+      if (reason) throw new ToolError(reason, 403);
     }
     if (
       body &&

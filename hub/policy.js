@@ -69,7 +69,12 @@ const POLICY = z.strictObject({
           });
         })
     ])
-    .optional()
+    .optional(),
+  // Who may settle a human gate. Absent, any client with close access may.
+  // "owner" leaves the owner page as the only place: every gateway refuses a
+  // client that closes one, changes its status or unlinks the work it blocks
+  // (gateRefusal below). Clients still create gates and read answers.
+  human_gate_close: z.literal('owner').optional()
 });
 
 /** Label lists that only take labels away. */
@@ -421,4 +426,97 @@ function isProject(projects, label) {
         label.length > project.length - 1
       : label === project
   );
+}
+
+/**
+ * What a client is told when it tries to settle a human gate on a hub whose
+ * owner alone answers them. Names the rule and what to do instead.
+ *
+ * @param {string} id
+ */
+export const ownerAnswers = (id) =>
+  `Only the owner answers a human gate, on the owner page (human_gate_close in policy.json): ${id} stays open. ` +
+  "Wait for the answer: it is added to the waiting task's notes and the gate closes. " +
+  `If the question no longer needs the owner, say why with dibs comment ${id} "<why>" and they dismiss it there.`;
+
+/**
+ * Every value under a key, whatever its letter case: core reads keys in any.
+ *
+ * @param {unknown} value
+ * @param {string} name
+ * @returns {unknown[]}
+ */
+function named(value, name) {
+  return Object.entries(record(value) ?? {})
+    .filter(([key]) => key.toLowerCase() === name)
+    .map(([, inner]) => inner);
+}
+
+/**
+ * The issues a write would settle if they were human gates: closed, moved to
+ * another status, or unlinked from the work they block. Paths are core paths
+ * after /v0/beads.
+ *
+ * @param {string} method
+ * @param {string} path
+ * @param {unknown} body
+ * @returns {unknown[]} Issue IDs as the client sent them.
+ */
+export function settles(method, path, body) {
+  const setsStatus = (/** @type {unknown} */ edit) =>
+    named(edit, 'patch').some((patch) => named(patch, 'status').length > 0);
+  const one = (/** @type {string} */ id) => {
+    try {
+      return [decodeURIComponent(id)];
+    } catch {
+      return [id];
+    }
+  };
+  if (method === 'POST' && path === '/dependencies:remove')
+    return named(body, 'depends_on_id');
+  if (method === 'POST' && path === '/issues:batchClose')
+    return named(body, 'items')
+      .flat()
+      .flatMap((item) => named(item, 'id'));
+  if (method === 'POST' && path === '/issues:batchApply')
+    return named(body, 'items')
+      .flat()
+      .flatMap((item) => [
+        ...named(item, 'close'),
+        ...named(item, 'update').filter(setsStatus)
+      ])
+      .flatMap((edit) => named(edit, 'target'))
+      .flatMap((target) => named(target, 'id'));
+  const close = /^\/issues\/([^/:]+):close$/.exec(path);
+  if (method === 'POST' && close) return one(close[1]);
+  const update = /^\/issues\/([^/:]+)$/.exec(path);
+  if (method === 'PATCH' && update && setsStatus(body)) return one(update[1]);
+  return [];
+}
+
+/**
+ * Explain why a client may not make this write to a human gate, or return
+ * undefined when it may pass. The owner page never comes this way: it writes
+ * the answer to core itself (inbox.js), so this cannot lock the owner out.
+ *
+ * @param {Pick<Policy, 'human_gate_close'> | undefined} policy
+ * @param {string} method
+ * @param {string} path - Core path after /v0/beads.
+ * @param {unknown} body
+ * @param {(id: string) => Promise<unknown>} read - The issue, or undefined
+ * when there is none. Throws when it cannot tell.
+ * @returns {Promise<string | undefined>}
+ */
+export async function gateRefusal(policy, method, path, body, read) {
+  if (policy?.human_gate_close !== 'owner') return undefined;
+  const ids = new Set(settles(method, path, body));
+  // The cap core puts on one batch.
+  if (ids.size > 1000) return 'Too many issues in one write.';
+  for (const id of ids) {
+    if (typeof id !== 'string') continue;
+    const issue = record(await read(id));
+    if (issue?.await_type === 'human' && issue.status !== 'closed')
+      return ownerAnswers(id);
+  }
+  return undefined;
 }
