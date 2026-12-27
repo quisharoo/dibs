@@ -880,12 +880,14 @@ client, so a job can require it before acting on an answer.
 
 By default a client with close access can still close a gate without that
 signature, to withdraw a question or record an answer given elsewhere. Set
-`"human_gate_close": "owner"` in the space's policy file to leave the owner page
-as the only place: the hub then refuses any client that closes a human gate,
-changes its status or removes it from the task it blocks, and the refusal says
-to comment on the gate instead. Clients still raise gates and read answers. The
+`"human_gate_close": "owner"` in `policy.json` to leave the owner page as the
+only place: the hub then refuses any client that closes a human gate, changes
+its status or removes it from the task it blocks, and the refusal says to
+comment on the gate instead. Clients still raise gates and read answers. The
 owner then also dismisses questions that no longer need an answer. To roll back,
-remove the setting; it applies on the next write.
+remove the setting; it applies on the next write. It covers the work queue only:
+the owner page does not list a custom space's gates, so a space policy file that
+sets it is invalid.
 
 ### Enroll the hub host's own `dibs`
 

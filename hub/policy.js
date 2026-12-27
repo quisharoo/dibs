@@ -73,7 +73,8 @@ const POLICY = z.strictObject({
   // Who may settle a human gate. Absent, any client with close access may.
   // "owner" leaves the owner page as the only place: every gateway refuses a
   // client that closes one, changes its status or unlinks the work it blocks
-  // (gateRefusal below). Clients still create gates and read answers.
+  // (gateRefusal below). Clients still create gates and read answers. Work
+  // queue only: a custom space's policy that sets it is invalid.
   human_gate_close: z.literal('owner').optional()
 });
 
@@ -236,9 +237,10 @@ function dropsReview(value, key = '', inLabels = false) {
 export function policyPath(directory, space) {
   return join(
     directory,
-    space === 'work' ? 'policy.json' : 'space-' + space + '-policy.json'
+    space === 'work' ? WORK_POLICY : 'space-' + space + '-policy.json'
   );
 }
+const WORK_POLICY = 'policy.json';
 
 /** @param {string} file */
 export function invalidPolicy(file) {
@@ -263,7 +265,13 @@ export async function loadPolicy(file) {
 /** @param {string} file */
 export async function optionalPolicy(file) {
   try {
-    return await policyCache.get(file);
+    const policy = await policyCache.get(file);
+    // The owner page lists and answers the work queue's gates only
+    // (enroll.js). A space that kept clients from closing its own would
+    // leave them with nobody able to.
+    if (policy.human_gate_close && basename(file) !== WORK_POLICY)
+      throw new Error('human_gate_close applies to the work queue only');
+    return policy;
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT')
       return undefined;

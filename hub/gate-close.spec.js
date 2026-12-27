@@ -14,7 +14,13 @@ import { mountCli } from './cli.js';
 import { openHumanGates } from './gates.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 import { resolveWithCore } from './inbox.js';
-import { gateRefusal, settles } from './policy.js';
+import {
+  gateRefusal,
+  loadPolicy,
+  optionalPolicy,
+  policyPath,
+  settles
+} from './policy.js';
 import { ToolError, createGateway, invokeTool } from './tools.js';
 
 /** @import { TestContext } from 'node:test' */
@@ -425,6 +431,28 @@ test('the native CLI route refuses the same writes with the same rule', async (t
   assert.equal(
     (await call(`issues/${gate}:close`, { reason: 'Moot' })).status,
     200
+  );
+});
+
+test('a custom space cannot turn it on, because the owner page answers only work gates', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'gate-close-'));
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  for (const space of ['work', 'garden'])
+    await writeFile(
+      policyPath(directory, space),
+      JSON.stringify({ human_gate_close: 'owner' })
+    );
+  assert.equal(
+    (await loadPolicy(policyPath(directory, 'work'))).human_gate_close,
+    'owner'
+  );
+  await assert.rejects(
+    loadPolicy(policyPath(directory, 'garden')),
+    /work queue only/
+  );
+  await assert.rejects(
+    optionalPolicy(policyPath(directory, 'garden')),
+    /work queue only/
   );
 });
 
