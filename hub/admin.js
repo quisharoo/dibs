@@ -119,7 +119,7 @@ function gateRow(gate) {
           )
           .join('')
       : `<button class="go block" name="pick" value="accept">${ask ? 'Mark done' : 'Accept recommendation'}</button>`;
-  const actions = `<form method="post" class="actions">${fields}${choices}</form><form method="post">${fields}<label class="field">Your answer<textarea rows="2" class="block" name="comment" required maxlength="2000"></textarea></label><button class="block" name="pick" value="comment">${ask?.kind === 'task' ? 'Mark done with comment' : 'Answer with comment'}</button></form>`;
+  const actions = `<form method="post" class="choices">${fields}${choices}</form><form method="post">${fields}<label class="field">Your answer<textarea rows="2" class="block" name="comment" required maxlength="2000"></textarea></label><button class="block" name="pick" value="comment">${ask?.kind === 'task' ? 'Mark done with comment' : 'Answer with comment'}</button></form>`;
   return `<li id="${html(gate.id)}"><div class="grow"><p class="title">${html(title)}</p>${more}${actions}</div></li>`;
 }
 

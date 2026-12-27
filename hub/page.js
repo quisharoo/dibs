@@ -68,6 +68,9 @@ input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--green);f
 .note{font-size:15px;color:var(--muted);margin:8px 0 0}
 .actions{display:flex;flex-direction:column;gap:4px;margin-top:32px}
 .actions form{display:contents}
+.choices{margin-top:24px}
+.choices button{padding-block:8px}
+.choices .meta{margin:4px 0 16px}
 button,.btn{font:inherit;font-weight:600;min-height:48px;border-radius:8px;border:1px solid var(--line);padding:0 20px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:var(--page);color:var(--ink)}
 button[hidden]{display:none}
 textarea.block{display:block;margin:8px 0;font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
