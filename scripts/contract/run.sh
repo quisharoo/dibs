@@ -338,6 +338,50 @@ check 'the mark survives other spellings' marked
 bd close "$reviewed" --reason 'contract probe done' > /dev/null
 mv -f "$work/config/policy.save" "$work/config/policy.json"
 
+# Owner-only gate answers, end to end against the live core (policy.js
+# gateRefusal): an agent asks and reads, only the owner page's write settles
+# the gate, and its answer unblocks the work. Every spelling of a settling
+# write is refused by name.
+cp "$work/config/policy.json" "$work/config/policy.save"
+jq '.human_gate_close="owner"' "$work/config/policy.save" > "$work/config/policy.json"
+gated=$(bd create 'gated work' -d probe --acceptance 'answered' -l repo:contract --json | jq -er .id)
+ask='{"kind":"decision","authority":"permission","question":"Ship the probe?","why":"The contract needs an owner answer.","you_do":"nothing, just decide","options":[{"label":"Ship","outcome":"The probe ships.","recommended":true},{"label":"Wait","outcome":"The probe waits."}]}'
+owned=$(bd gate create --type=human --blocks "$gated" --reason "$ask" --json 2>/dev/null | jq -r '.id // .gate.id // empty' || true)
+check 'an agent still raises a human gate on an owner-only hub' test -n "$owned"
+only_owner='Only the owner answers a human gate'
+refused 'owner-only: an agent cannot resolve a human gate' "$only_owner" \
+  bd gate resolve "$owned" --reason 'The owner said yes in chat'
+refused 'owner-only: an agent cannot close a human gate' "$only_owner" \
+  bd close "$owned" --reason 'No longer needed'
+refused 'owner-only: an agent cannot unblock the gated work' "$only_owner" \
+  bd dep remove "$gated" "$owned"
+refused 'owner-only: batchClose cannot close a human gate' "$only_owner" \
+  abuse --data '{"Items":[{"ID":"'"$owned"'","reason":"x"}]}' "$g/issues:batchClose"
+refused 'owner-only: batchApply cannot close a human gate' "$only_owner" \
+  abuse --data '{"items":[{"kind":"close","close":{"target":{"id":"'"$owned"'"}}}]}' "$g/issues:batchApply"
+refused 'owner-only: an update cannot change a human gate status' "$only_owner" \
+  abuse -X PATCH --data '{"Patch":{"Status":"closed"}}' "$g/issues/$owned"
+gated_ready() {
+  bd ready --limit 0 --json | jq -e --arg id "$gated" --argjson expected "$1" \
+    'type == "array" and (any(.[]; .id == $id) == $expected)'
+}
+check 'owner-only: the refused writes left the gate open' jq -e '.[0].status == "open"' <<< "$(bd show "$owned" --json)"
+check 'owner-only: the gated work still waits' gated_ready false
+plain=$(bd create 'ordinary work' -d probe --acceptance 'closed' -l repo:contract --json | jq -er .id)
+check 'owner-only: agents keep closing ordinary work' bd close "$plain" --reason 'contract probe done'
+check 'owner-only: the owner page answers the gate' node --input-type=module -e "
+  import { resolveWithCore, signed } from '$here/../../hub/inbox.js';
+  await resolveWithCore({ directory: '$work/config', core: 'http://127.0.0.1:$core_port' },
+    '$owned', signed('Accepted the recommendation: Ship. The probe ships.', 'owner'));"
+check 'owner-only: the agent reads the signed answer on the gate' jq -e \
+  '.[0].status == "closed" and (.[0].close_reason | endswith("(answered by owner)"))' <<< "$(bd show "$owned" --json)"
+check 'owner-only: the answer reaches the waiting work' jq -e --arg gate "$owned" \
+  '(.[0].notes | contains("Inbox " + $gate + ": Accepted the recommendation: Ship.")) and (.[0].labels | index("dispatch") != null)' \
+  <<< "$(bd show "$gated" --json)"
+check 'owner-only: the answer unblocks the work' gated_ready true
+bd close "$gated" --reason 'contract probe done' > /dev/null || true
+mv -f "$work/config/policy.save" "$work/config/policy.json"
+
 # Query core through the gateway without the wrapper's parked-label exclusion.
 # A label alone would still leak open waits to the compact ready view.
 target_ready() {

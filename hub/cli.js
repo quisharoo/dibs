@@ -12,6 +12,7 @@ import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
 import { inheritLabels } from './inherit-labels.js';
 import { liftAcceptance } from './lift-acceptance.js';
 import {
+  gateRefusal,
   invalidPolicy,
   loadPolicy,
   markForReview,
@@ -510,6 +511,29 @@ function mountGateway(app, directory, send, options) {
         }
         // After inheriting labels: a child bug can take its repo: label from the parent.
         if (policy) noteUnqueued(policy, operation, input, actor);
+        try {
+          const settling = await gateRefusal(
+            policy,
+            req.method,
+            path.slice('/v0/beads'.length),
+            input,
+            async (id) => {
+              const shown = await readIssue(id);
+              // Core answers for an issue that is not there.
+              if (shown.status === 404) return undefined;
+              if (!shown.ok) throw new Error();
+              return shown.json();
+            }
+          );
+          if (settling) return refuse(res, 403, 'permission_denied', settling);
+        } catch {
+          return refuse(
+            res,
+            503,
+            'internal',
+            'Cannot check whether this settles a human gate. Read the issue before retrying.'
+          );
+        }
         if (
           [
             'issues.update',

@@ -13,6 +13,10 @@ what counts as the public interface.
 
 ### Security
 
+- `"human_gate_close": "owner"` in `policy.json` leaves the owner page as the
+  only place a human gate is settled. Both gateways then refuse a client that
+  closes one, changes its status or removes it from the task it blocks. Unset,
+  nothing changes (hub-kl79i).
 - `dispatch_review_actors` in `policy.json` lets named machines, such as chat
   bots, dispatch work whose PR stays a draft until the owner approves it.
   Dispatch now warns when `dispatch_actors` is unset, which lets any machine on

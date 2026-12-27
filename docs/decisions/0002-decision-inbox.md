@@ -20,6 +20,10 @@ Status: Accepted 2026-12-14 (owner, beads-hub#69, onemore#3215)
   wrote.
 - Agents never ask the owner in chat about work that outlives the session.
 
+- A hub can make the page the only place a gate closes at all, with
+  `human_gate_close` in `policy.json`. Unset, a client can still close a gate
+  without the signature, to withdraw it or record an answer given elsewhere.
+
 ## Why
 
 - Questions in chat die with the session, and one per agent means the owner
@@ -70,3 +74,7 @@ Status: Accepted 2026-12-14 (owner, beads-hub#69, onemore#3215)
   for gates and the two-person rule for gates. The owner answered hub-3j0aq on
   the page from a phone, which was the proof this waited for. No hub used the
   two-person rule.
+- 2026-12-27 (hub-kl79i) Added `human_gate_close`. Of 118 closed human gates, 86
+  had been closed by agents: withdrawn as moot, or closed with an answer the
+  owner gave in a session. Refusing those by default would move each one to the
+  owner page, so the owner chooses.
