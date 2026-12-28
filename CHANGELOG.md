@@ -16,8 +16,8 @@ what counts as the public interface.
 - `ops.json` accepts `app_feedback`: ops-sync files each in-app feedback report
   as a triage bead, read with a read-only key.
 - Agents wake when another machine comments on their unfinished handoff.
-  `dibs pickup` starts one, `dibs wait <id> --reply` wakes a running session, and
-  a `handoff-wake.json` target with `filed_by` now also receives
+  `dibs pickup` starts one, `dibs wait <id> --reply` wakes a running session,
+  and a `handoff-wake.json` target with `filed_by` now also receives
   `"event": "commented"`. After 3 wakes for one agent on one bead, Dibs asks the
   owner (hub-19wc.27).
 
