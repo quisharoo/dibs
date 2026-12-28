@@ -7,6 +7,8 @@ import sys
 import json
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 import dispatch as d
@@ -1404,6 +1406,94 @@ class WorkerUser(unittest.TestCase):
             self.assertEqual(d.work(task(), "org/app", root, "abc"), {"result": "stuck"})
             self.assertEqual(seen["report"], root / d.SCRATCH / "report")
             self.assertEqual(seen["args"][:4], ["sudo", "-n", "-u", "_dibsworker"])
+
+    def worker_account(self):
+        """A stand-in for the worker account: sudo runs the command as the test's
+        own user, and simctl keeps its booted devices in a file, because the
+        real ones belong to CoreSimulator and not to the worker's process group."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fake = tmp / "bin" / "sudo"
+        fake.parent.mkdir()
+        fake.write_text(f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+state = Path({str(tmp)!r})
+command = sys.argv[sys.argv.index("/usr/bin/env") + 1:]
+command = [a for a in command if a != "-i" and (a.startswith("/") or "=" not in a)]
+
+def alive(worker):
+    try:
+        os.kill(int(worker.read_text()), 0)
+    except (ProcessLookupError, ValueError):
+        return False
+    return True
+
+if command[0] == "/bin/kill":
+    sys.exit(0)  # The test user is the worker here, so the supervisor's own killpg does this.
+if command[:2] == ["/usr/bin/xcrun", "simctl"]:
+    with (state / "simctl").open("a") as calls:
+        print(*command[2:], "with", *sorted(p.name for p in state.glob("worker-*") if alive(p)), file=calls)
+    if command[2:] == ["shutdown", "all"]:
+        (state / "booted").unlink(missing_ok=True)
+    sys.exit(0)
+os.execv(command[0], command)
+""")
+        fake.chmod(0o755)
+        path = str(fake.parent) + os.pathsep + os.environ["PATH"]
+        self.enterContext(patch.dict(os.environ, PATH=path))
+        self.enterContext(patch.object(d, "WORKER_USER", USER))
+        return tmp, {"PATH": path}
+
+    def run_job(self, tmp, env, script, name="a"):
+        """One dispatched job whose worker boots a simulator before running script."""
+        boot = f"touch {tmp}/booted; echo $$ > {tmp}/worker-{name}; "
+        with open(os.devnull, "w") as log:
+            d.run_worker(d.as_worker_user(["/bin/sh", "-c", boot + script], env), env, log, log, tmp, "brief")
+
+    def simctl(self, tmp):
+        return (tmp / "simctl").read_text().splitlines() if (tmp / "simctl").exists() else []
+
+    def test_no_simulator_outlives_its_job_however_the_job_ends(self):
+        # hub-4jfh6: a job that exited cleanly left its simulator running a UI
+        # test for a day. Killing the worker's group cannot stop a simulator.
+        endings = dict(done=("exit 0", None), failed=("exit 3", subprocess.CalledProcessError),
+                       timeout=("sleep 30", subprocess.TimeoutExpired))
+        for ending, (script, error) in endings.items():
+            with self.subTest(ending=ending), patch.object(d, "WORKER_TIMEOUT", 1):
+                tmp, env = self.worker_account()
+                if error:
+                    with self.assertRaises(error):
+                        self.run_job(tmp, env, script)
+                else:
+                    self.run_job(tmp, env, script)
+                self.assertFalse((tmp / "booted").exists(),
+                                 "Leave the machine as you found it: run_worker must shut the worker "
+                                 "account's simulators down on every exit path (running_worker)")
+                # Only after the worker is gone, or it could boot another.
+                self.assertEqual(self.simctl(tmp), ["shutdown all with"])
+
+    def test_a_job_keeps_its_simulator_while_another_worker_ends(self):
+        tmp, env = self.worker_account()
+        long = threading.Thread(target=self.run_job, args=(tmp, env, f"until [ -e {tmp}/go ]; do sleep 0.05; done", "long"))
+        long.start()
+        try:
+            while not (tmp / "worker-long").exists():
+                time.sleep(0.05)
+            self.run_job(tmp, env, "exit 0", "short")
+            self.assertEqual(self.simctl(tmp), [], "The short job shut down a simulator the long job may be using")
+            self.assertTrue((tmp / "booted").exists())
+        finally:
+            (tmp / "go").touch()
+            long.join()
+        self.assertEqual(self.simctl(tmp), ["shutdown all with"])
+        self.assertFalse((tmp / "booted").exists())
+
+    def test_the_operators_own_simulators_are_left_alone(self):
+        tmp, env = self.worker_account()
+        with patch.object(d, "WORKER_USER", None):
+            self.run_job(tmp, env, "exit 0")
+        self.assertEqual(self.simctl(tmp), [])
+        self.assertTrue((tmp / "booted").exists())
 
     def test_timeout_kills_the_group_as_the_worker_user(self):
         with (
