@@ -36,12 +36,16 @@ const blocked = z.object({
  * or prevent an answer.
  *
  * @param {string} directory - Hub configuration directory.
- * @param {{core?:string,send?:typeof fetch,priorities?:boolean}} [options]
+ * @param {string} [core]
+ * @param {typeof fetch} [send]
+ * @param {{priorities?:boolean}} [options]
  * @returns {Promise<OpenGate[]>}
  */
 export async function openHumanGates(
   directory,
-  { core = 'http://127.0.0.1:18131', send = fetch, priorities = false } = {}
+  core = 'http://127.0.0.1:18131',
+  send = fetch,
+  { priorities = false } = {}
 ) {
   const token = (
     await readFile(join(directory, 'gateway-token'), 'utf8')

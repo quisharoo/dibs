@@ -109,7 +109,7 @@ refused 'create without acceptance names the fix' '--acceptance' \
   bd create 'no done-when' -d probe -l repo:contract
 refused 'create without a project names the fix' 'exactly one of repo:\*, personal' \
   bd create 'no project' -d probe --acceptance 'closed by the test' -l ops
-id=$(bd create 'work' -d probe --acceptance 'closed by the test' -l ops,repo:contract --json | jq -r .id || true)
+id=$(bd create 'work' -p 1 -d probe --acceptance 'closed by the test' -l ops,repo:contract --json | jq -r .id || true)
 check 'create with acceptance and a project' test -n "$id"
 # Groom appends notes. Keep the claim test's first --notes write independent.
 groom_id=$(bd create 'groom' -d probe --acceptance 'triaged' -l ops,repo:contract --json | jq -er .id)
@@ -221,6 +221,14 @@ open_gates() {
     console.log(gates.length);"
 }
 check 'inbox sees open human gate' test "$(open_gates)" = 1
+check 'inbox ranks the blocked P1 task ahead of the default gate priority' node --input-type=module -e "
+  import assert from 'node:assert/strict';
+  import { openHumanGates, prioritise } from '$here/../../hub/gates.js';
+  const gates = await openHumanGates('$work/config', 'http://127.0.0.1:$core_port', fetch, { priorities: true });
+  const { now } = prioritise(gates);
+  assert.equal(now.length, 1);
+  assert.equal(now[0].gate.id, '$gate');
+  assert.equal(now[0].title, 'work');"
 check 'human gate resolve' bd gate resolve "$gate" --reason 'contract test'
 check 'resolved gate leaves inbox feed' test "$(open_gates)" = 0
 check 'close own claimed work' bd close "$id" --reason 'contract test'

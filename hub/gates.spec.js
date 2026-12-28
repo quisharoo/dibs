@@ -341,7 +341,8 @@ test('Protect human attention: rank the actual blocked work, not the default gat
     );
   };
   /** @type {Parameters<typeof administration>[4]} */
-  const load = (opts) => openHumanGates(directory, { ...opts, send });
+  const load = (opts) =>
+    openHumanGates(directory, 'http://core.test', send, opts);
   const body = await page(load);
   assert.deepEqual(calls, ['/v0/beads/issues', '/v0/beads/blocked']);
   assert.match(body, /2 need you now/);

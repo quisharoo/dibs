@@ -218,7 +218,7 @@ async function ownerPage(hub, form) {
     {},
     () => [],
     () => false,
-    (options) => openHumanGates(hub.directory, { ...options, core: hub.base }),
+    (options) => openHumanGates(hub.directory, hub.base, fetch, options),
     undefined,
     undefined,
     undefined,
