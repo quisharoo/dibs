@@ -163,7 +163,7 @@ For SSH-signed commits set `BEADS_DEPLOY_ALLOWED_SIGNERS` to an allowed-signers
 file (`ssh-keygen -Y verify` format) instead or as well.
 
 A deploy also ships the client: each connected machine updates itself at its
-next `dibs` command, and `/admin` lists machines still behind. Approving a
+next `dibs` command, and **Manage** lists machines still behind. Approving a
 deploy approves that. Revisit if a bad release reaches machines before anyone
 notices: add a soak period before clients follow.
 
@@ -220,11 +220,11 @@ once its holder stops working
 ([decision 0004](decisions/0004-claims-follow-activity.md)). To release one
 sooner:
 
-From a phone or any browser, open `/admin` → Claimed work. Held beads are listed
-stalest first, with the holder, when the claim started and when its lease was
-last renewed. Open the row, optionally say why, tick the confirm box and press
-Release claim. The hub re-reads the bead and writes nothing if its holder or
-last write changed since the page loaded, a release and re-claim by the same
+From a phone or any browser, open **Manage → Claimed work**. Held beads are
+listed stalest first, with the holder, when the claim started and when its lease
+was last renewed. Open the row, optionally say why, tick the confirm box and
+press Release claim. The hub re-reads the bead and writes nothing if its holder
+or last write changed since the page loaded, a release and re-claim by the same
 holder included. It then clears the holder, reopens the bead and adds the note
 in one update that core applies only while the revision and holder are still the
 ones it read (`expected_version`, `expected_assignee`, never `force`), recorded
@@ -481,8 +481,8 @@ forward a public proxy to that port. For a hub without Tailscale, follow
 [Without Tailscale](#without-tailscale) instead.
 
 Give clients one link, `https://<your-host>/join`. It serves the
-[client guide](client.md) with your host filled in. **Copy invite for an agent**
-on `/admin` copies that link with the steps an agent follows: run the install,
+[client guide](client.md) with your host filled in. **Manage → Invite an agent →
+Copy invite for an agent** copies that link with the steps to run the install,
 send you the pending line, then list one ready task with `dibs ready --limit 1`.
 The invite holds no key or token, so you still match the code and approve. Links
 expire after ten minutes or on gateway restart. Three machines from one network
@@ -565,14 +565,14 @@ instead of a Tailscale login.
 3. Deploy, open `https://<host>:10000/admin`, sign in with the key and approve
    the hub host's own machine from `/join`; auto-deploy files its beads through
    it ([Enroll the hub host's own `dibs`](#enroll-the-hub-hosts-own-dibs)).
-   Sessions last 12 hours. On `/admin`, choose **Sign out all devices** to end
-   all owner sessions immediately, including this one, without restarting. The
-   owner key and registered passkeys still work. Restarting the automation
-   service also ends all sessions. To rotate the key, follow
+   Sessions last 12 hours. Choose **Manage → Owner sessions → Sign out all
+   devices** to end all owner sessions immediately, including this one, without
+   restarting. The owner key and registered passkeys still work. Restarting the
+   automation service also ends all sessions. To rotate the key, follow
    [Lost owner key](recovery.md#access-incidents).
 
-4. Optional, recommended: add a passkey. Signed in with the key, open
-   **Passkeys** on `/admin` and add one on each device you approve from. The
+4. Optional, recommended: add a passkey. Signed in with the key, open **Manage →
+   Owner sessions → Passkeys** and add one on each device you approve from. The
    sign-in page then offers **Sign in with a passkey**; the key stays as
    recovery and is the only way to add or remove a passkey. Passkeys live in
    `passkeys.json` (mode 0600) in the hub config directory. A hub set up before
@@ -861,9 +861,10 @@ human gates. Direct Beads writes remain separate privileged operations.
 
 ## Human gates
 
-The owner answers human gates on the owner page, under “Needs your answer”.
-Nothing is pushed: `dibs moved` and each session start show how many wait.
-Agents raise one with
+The owner answers human gates in **Inbox**. Selecting an option is local to the
+page. **Send answer** records the final choice. **Mark done** reports that the
+owner has finished their part. Nothing is pushed: `dibs moved` and each session
+start show how many wait. Agents raise one with
 `dibs gate create --blocks <id> --authority taste --question "Ship it?" --why "Review complete" --option "Ship=Release now" --option "Wait=Hold release"`.
 See `dibs gate create --help` for both decision and task forms.
 
@@ -945,9 +946,10 @@ same origin.
 1. Open your bookmark. Match the 12 characters with the device requesting
    access. Deny unfamiliar requests. Select the space and tools, then approve.
    For OAuth, return to the requesting browser to finish.
-2. Expand an entry under Saved access to review access. To revoke the whole
-   entry, tick the confirmation and press **Revoke**. The next request must
-   authenticate again. After concurrent registry changes, refresh and recheck.
+2. Expand an entry under **Manage → Saved access** to review access. To revoke
+   the whole entry, tick the confirmation and press **Revoke**. The next request
+   must authenticate again. After concurrent registry changes, refresh and
+   recheck.
 
 ## Where the watch list lives
 

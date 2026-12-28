@@ -77,7 +77,8 @@ test('an answer reaches the waiting work before the gate closes', async (t) => {
     'hub-release': external
   });
 
-  await resolveWithCore({ directory, send }, 'hub-g', 'Go');
+  const result = await resolveWithCore({ directory, send }, 'hub-g', 'Go');
+  assert.deepEqual(result, { queued: 1, external: 1, closed: 0 });
 
   const note = 'Inbox hub-g: Go';
   assert.deepEqual(writes, [
@@ -109,12 +110,13 @@ test('a settling outcome closes the waiting work without dispatch', async () => 
     'hub-old': { id: 'hub-old' },
     'hub-release': external
   });
-  await resolveWithCore(
+  const result = await resolveWithCore(
     { token: 'secret', send },
     'hub-g',
     'Drop it',
     'superseded'
   );
+  assert.deepEqual(result, { closed: 1, external: 1, queued: 0 });
   assert.deepEqual(
     writes.map(({ path, body }) => [path, body.reason ?? body.patch]),
     [

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { withGateLock } from './gates.js';
 import { parseGate } from './human-gate.js';
 import { answerOf, askOf, resolveWithCore, signed } from './inbox.js';
-import { count, html, layout, when } from './page.js';
+import { count, html, layout, managePath, when } from './page.js';
 import { ACTOR } from './tools.js';
 
 /**
@@ -34,7 +34,7 @@ export function agentInvite(host, privateCa = false) {
   ].join('\n');
 }
 /**
- * Copies the invite. Served inline on /admin and allowed by its CSP hash; it
+ * Copies the invite. Served inline on Manage and allowed by its CSP hash; it
  * makes no requests. Without it the invite is still selectable text.
  */
 export const inviteScript = `function copy(id,done){
@@ -93,8 +93,11 @@ const linked = (line) =>
     )
     .join('');
 
-/** @param {OpenGate} gate */
-function gateRow(gate) {
+/**
+ * @param {OpenGate} gate
+ * @param {number} index
+ */
+function gateRow(gate, index) {
   const ask = parseGate(gate.description).data;
   const title =
     ask?.kind === 'decision'
@@ -103,32 +106,124 @@ function gateRow(gate) {
   const fields = `<input type="hidden" name="action" value="answer"><input type="hidden" name="id" value="${html(gate.id)}"><input type="hidden" name="version" value="${gateVersion(gate)}">`;
   const context =
     ask?.kind === 'decision'
-      ? [ask.why, ...(Array.isArray(ask.you_do) ? ask.you_do : [ask.you_do])]
+      ? `<p>${linked(ask.why)}</p>${Array.isArray(ask.you_do) ? steps(ask.you_do) : ''}`
       : ask
-        ? [ask.when_where, ...ask.steps, 'Done when ' + ask.done_when]
-        : [];
-  const more = ask
-    ? `<details><summary>${ask.kind === 'decision' ? 'Why and steps' : 'Steps and completion check'}</summary>${[...context, ...(ask.details ?? [])].map((line) => `<p>${linked(line)}</p>`).join('')}</details>`
+        ? `<p class="meta">${linked(ask.when_where)}</p>${steps(ask.steps)}<p><strong>Done when</strong><br>${linked(ask.done_when)}</p>`
+        : '';
+  const more = ask?.details?.length
+    ? `<details class="evidence"><summary>More details</summary>${ask.details.map((line) => `<p>${linked(line)}</p>`).join('')}</details>`
     : '';
   const choices =
     ask?.kind === 'decision'
-      ? ask.options
+      ? `<fieldset><legend class="sr">${html(title)}</legend>${ask.options
           .map(
             (o, i) =>
-              `<button class="${o.recommended ? 'go ' : ''}block" name="pick" value="${i}">${html(o.label)}${o.recommended ? ' · Recommended' : ''}</button><p class="meta">${html(o.outcome)}</p>`
+              `<label class="option"><input type="radio" name="pick" value="${i}" required><span><strong>${html(o.label)}</strong>${o.recommended ? ' <span class="pill">Recommended</span>' : ''}<span class="outcome">${html(o.outcome)}${o.close ? ' This closes the waiting task unless a separate workflow handles it.' : ''}</span></span></label>`
           )
-          .join('')
+          .join('')}</fieldset><button class="go block">Send answer</button>`
       : `<button class="go block" name="pick" value="accept">${ask ? 'Mark done' : 'Accept recommendation'}</button>`;
-  const actions = `<form method="post" class="choices">${fields}${choices}</form><form method="post">${fields}<label class="field">Your answer<textarea rows="2" class="block" name="comment" required maxlength="2000"></textarea></label><button class="block" name="pick" value="comment">${ask?.kind === 'task' ? 'Mark done with comment' : 'Answer with comment'}</button></form>`;
-  return `<li id="${html(gate.id)}"><div class="grow"><p class="title">${html(title)}</p>${more}${actions}</div></li>`;
+  const custom =
+    ask?.kind === 'task' ? 'Mark done with a comment' : 'Write my own answer';
+  const effect =
+    ask?.kind === 'task'
+      ? 'Mark done tells your agent to verify the result.'
+      : 'Your answer is final. An agent or workflow can act on it.';
+  const actions = `<p class="note">${effect}</p><form method="post" class="choices">${fields}${choices}</form><details class="reply"><summary><span class="open-reply">${custom}</span><span class="close-reply">${ask?.kind === 'task' ? 'Back to Mark done' : 'Back to the choices'}</span></summary><form method="post">${fields}<label class="field">${ask?.kind === 'task' ? 'Comment' : 'Your answer'}<textarea rows="3" class="block" name="comment" required maxlength="2000"></textarea></label><button class="block" name="pick" value="comment">${ask?.kind === 'task' ? 'Mark done with comment' : 'Send written answer'}</button></form></details>`;
+  return `<li id="${html(gate.id)}"><details class="row request"${index === 0 ? ' open' : ''}><summary><span class="s">${ask?.kind === 'task' ? 'Task' : 'Decision'}</span><span class="t">${html(title)}</span><span class="n" aria-hidden="true"></span></summary><div class="body">${context}${more}${actions}</div></details></li>`;
 }
+
+/** @param {string[]} lines */
+function steps(lines) {
+  return `<ol class="steps">${lines.map((line) => `<li>${linked(line)}</li>`).join('')}</ol>`;
+}
+
+/** @typedef {{id:string,actor:string,kind:string,code:string,approved?:boolean}} Connection */
+
+/** @param {Connection[]} waiting */
+function connections(waiting) {
+  const rows = waiting
+    .map(
+      (e) =>
+        `<li><span class="dot${e.approved ? '' : ' wait'}" aria-hidden="true"></span><div class="grow">${e.approved ? `<p class="title">${html(e.actor)}</p>` : `<a class="title" href="/approve/${html(e.id)}">${html(e.actor)}</a>`}<p class="meta">${html(e.kind)} · code <code>${html(e.code)}</code></p></div><div class="side">${e.approved ? '' : `<a class="btn go small" href="/approve/${html(e.id)}">Review</a>`}<form method="post"><input type="hidden" name="id" value="${html(e.id)}"><button class="textbtn small" name="action" value="deny">${e.approved ? 'Cancel' : 'Deny'}</button></form></div></li>`
+    )
+    .join('');
+  return `${waiting[0]?.approved ? '' : '<p class="meta">Match the code on the requesting device before you approve.</p>'}<ul class="rows">${rows}</ul>`;
+}
+
+/** @param {Awaited<ReturnType<typeof import('./claims.js').workUpdate>>|null} work */
+function progress(work) {
+  if (!work) return '<p class="note">Work update unavailable.</p>';
+  const { active, closed } = work;
+  const rows = active.map((title) => `<li>${html(title)}</li>`).join('');
+  return `<details class="row progress"><summary><span class="s">${active.length} in progress · ${closed} closed in 24h</span><span class="n" aria-hidden="true"></span></summary><div class="body">${rows ? `<p class="meta">In progress</p><ul class="rows">${rows}</ul>` : '<p>No tasks in progress.</p>'}<p class="note">Closed includes work that was stopped or replaced.</p></div></details>`;
+}
+
+/**
+ * @param {{waiting:Connection[],questions:OpenGate[]|null,reminders:string[]|null,receipt?:string,person?:string,member:boolean,update:string}} data
+ */
+function ownerInbox({
+  waiting,
+  questions,
+  reminders,
+  receipt,
+  person,
+  member,
+  update
+}) {
+  const pending = waiting.filter((e) => !e.approved);
+  const approved = waiting.filter((e) => e.approved);
+  const total =
+    pending.length + (questions?.length ?? 0) + (reminders?.length ?? 0);
+  const complete = questions && reminders;
+  const heading = !complete
+    ? 'Inbox'
+    : total
+      ? `${total} waiting for you`
+      : 'All caught up';
+  const sections = [
+    `<div class="heading"><h1>${heading}</h1><a class="back" href="/admin">Refresh</a></div>`,
+    person ? `<p class="note">Signed in as ${html(person)}</p>` : '',
+    receipt ? `<p class="receipt" role="status">${html(receipt)}</p>` : '',
+    !questions
+      ? '<p role="alert" class="notice bad">Could not load your questions. Refresh to try again.</p>'
+      : '',
+    !reminders
+      ? '<p role="alert" class="notice bad">Reminders unavailable. Refresh to try again.</p>'
+      : '',
+    !total && complete
+      ? `<p class="lede">${member ? 'No connection requests to review.' : 'Nothing waiting for your answer.'}</p>`
+      : '',
+    update,
+    pending.length
+      ? `<details class="row attention"${questions?.length ? '' : ' open'}><summary><span class="t">${count(pending.length, 'connection request')}</span><span class="n" aria-hidden="true"></span></summary>${connections(pending)}</details>`
+      : '',
+    reminders?.length
+      ? `<details class="row attention"${questions?.length ? '' : ' open'}><summary><span class="t">${count(reminders.length, 'reminder')}</span><span class="n" aria-hidden="true"></span></summary><ul class="rows">${reminders.map((r) => `<li>${html(r)}</li>`).join('')}</ul></details>`
+      : '',
+    questions?.length
+      ? `<h2 class="sr">Needs your answer</h2><ul class="requests">${questions.map(gateRow).join('')}</ul>`
+      : '',
+    approved.length
+      ? `<h2>Approved · waiting for the device</h2>${connections(approved)}`
+      : ''
+  ];
+  return layout({
+    title: 'Inbox',
+    nav: { current: 'admin', member },
+    body: sections.join('')
+  });
+}
+
+/** @param {import('express').Request} req */
+export const isManage = (req) => req.query?.view === 'manage';
 
 /**
  * @param {string} directory
  * @param {typeof resolveWithCore} [resolve]
  * @param {()=>Promise<string[]>} [inbox]
  * @param {Record<string,string[]>} spaces
- * @param {()=>{id:string,actor:string,kind:string,code:string}[]} pending
+ * @param {()=>Connection[]} pending
+ * @param {()=>ReturnType<typeof import('./claims.js').workUpdate>} [work]
  * @param {(id:string)=>boolean} deny
  * @param {()=>Promise<OpenGate[]>} gates - Open human gates.
  * @param {()=>Promise<{actor:string,seen?:string}[]>} [behind] - Machines on another client.
@@ -146,8 +241,13 @@ export function administration(
   claimed = async () => [],
   release = async () => 'missing',
   inbox = async () => [],
-  resolve = resolveWithCore
+  resolve = resolveWithCore,
+  work
 ) {
+  // A successful POST earns one short-lived confirmation. A bookmarked
+  // URL or a page refresh must never claim a new answer was recorded.
+  /** @type {Map<string,string>} */
+  const receipts = new Map();
   /** @type {OAuthAdmin|undefined} */
   let oauth;
   const files = ['cli', 'automation'];
@@ -191,13 +291,15 @@ export function administration(
    * @param {boolean} [member] - May only review pending connections.
    */
   async function handle(req, res, signOutAll, invite, person, member = false) {
-    const passkeys = Boolean(signOutAll);
+    const manage = isManage(req);
+    if (manage && member) return res.sendStatus(403);
     if (req.method === 'POST') {
       const form = new URLSearchParams(res.locals.raw_body.toString('utf8'));
       const action = form.get('action');
       if (member && action !== 'deny') return res.sendStatus(403);
       if (action === 'sign-out-all' && signOutAll) return signOutAll(res);
       if (action === 'answer') {
+        let confirmation = '';
         const applied = await withGateLock(directory, async () => {
           const id = form.get('id');
           if (!id) return false;
@@ -218,20 +320,39 @@ export function administration(
           )
             return false;
           const { answer, outcome } = answerOf(ask, { choice, comment });
-          await resolve(
+          const { queued, closed, external } = await resolve(
             { directory },
             gate.id,
             signed(answer, person ?? 'owner'),
             outcome
           );
+          confirmation = [
+            ask?.kind === 'task' ? 'Reported done.' : 'Answer recorded.',
+            queued &&
+              count(queued, 'task') +
+                (ask?.kind === 'task'
+                  ? ' queued for verification.'
+                  : ' queued for follow-up.'),
+            closed && count(closed, 'task') + ' closed.',
+            external &&
+              count(external, 'task') + ' updated for separate follow-up.'
+          ]
+            .filter(Boolean)
+            .join(' ');
           return true;
         });
         if (!applied)
-          return res
-            .status(409)
-            .send(
-              'Could not apply that answer. Refresh the owner page and check the gate.'
-            );
+          return res.status(409).send(
+            layout({
+              title: 'Check your inbox',
+              nav: { current: 'admin' },
+              body: '<div class="notice bad" role="alert"><h1>Answer not recorded</h1><p>This request may have changed. Check your inbox before answering again.</p></div><div class="actions"><a class="btn block" href="/admin">Back to inbox</a></div>'
+            })
+          );
+        const receipt = randomUUID();
+        receipts.set(receipt, confirmation);
+        setTimeout(() => receipts.delete(receipt), 60000).unref();
+        return res.redirect(303, '/admin?receipt=' + receipt);
       } else if (action === 'deny') {
         if (!deny(form.get('id') ?? '')) return res.sendStatus(410);
       } else if (action === 'release' && form.get('confirm') === 'yes') {
@@ -272,24 +393,47 @@ export function administration(
           );
         } else return res.sendStatus(400);
       } else return res.sendStatus(400);
-      return res.redirect(303, '/admin');
+      return res.redirect(303, manage ? managePath : '/admin');
+    }
+    if (!manage) {
+      const waiting = pending();
+      if (member)
+        return res.type('html').send(
+          ownerInbox({
+            waiting,
+            questions: [],
+            reminders: [],
+            member,
+            person,
+            update: ''
+          })
+        );
+      const [questions, reminders, update] = await Promise.all([
+        gates().catch(() => null),
+        inbox().catch(() => null),
+        work
+          ? work()
+              .catch(() => null)
+              .then(progress)
+          : ''
+      ]);
+      const key = req.query?.receipt;
+      const receipt = typeof key === 'string' ? receipts.get(key) : undefined;
+      if (typeof key === 'string') receipts.delete(key);
+      return res.type('html').send(
+        ownerInbox({
+          waiting,
+          questions,
+          reminders,
+          receipt,
+          member,
+          person,
+          update
+        })
+      );
     }
     const empty = (/** @type {string} */ text) =>
       `<li class="empty">${text}</li>`;
-    const waiting = pending();
-    const requests = waiting
-      .map(
-        (e) =>
-          `<li><span class="dot${e.kind.includes(' ') ? '' : ' wait'}" aria-hidden="true"></span><div class="grow"><a class="title" href="/approve/${html(e.id)}">${html(e.actor)}</a><p class="meta">${html(e.kind)} · code <code>${html(e.code)}</code></p></div><div class="side"><a class="btn go small" href="/approve/${html(e.id)}">Review</a><form method="post"><input type="hidden" name="id" value="${html(e.id)}"><button class="textbtn small" name="action" value="deny">Deny</button></form></div></li>`
-      )
-      .join('');
-    const header = `<h1>Requests</h1>${person ? '<p>Signed in as ' + html(person) + '</p>' : ''}<h2>Waiting to connect <span class="pill gray">${waiting.length}</span></h2><p class="meta">Check the code on the requesting device before you approve.</p><ul class="rows">${requests || empty('None pending')}</ul><p><a class="back" href="/admin">Refresh</a></p>`;
-    if (member)
-      return res.type('html').send(layout({ title: 'Requests', body: header }));
-    const gateRows = await gates().then(
-      (list) => list.map(gateRow).join('') || empty('Nothing waiting'),
-      () => empty('Could not read gates. Run <code>dibs gate list</code>.')
-    );
     const ago = (/** @type {string|undefined} */ when) => {
       const ms = Date.now() - Date.parse(when ?? '');
       if (!Number.isFinite(ms)) return 'unknown';
@@ -325,9 +469,6 @@ export function administration(
           `<li><div class="grow"><p class="title">${html(name)}</p><p class="meta">${html(tools.join(', '))}</p></div></li>`
       )
       .join('');
-    const reminders = await inbox().catch(() => [
-      'Reminder inbox unavailable. Refresh to retry.'
-    ]);
     const saved = await access();
     const rows = saved
       .map(({ actor, kind, label, approvedBy, grants, version }) => {
@@ -344,17 +485,44 @@ export function administration(
       .join('');
     const connection =
       oauth && invite?.connector
-        ? `<details class="card"${waiting.length ? '' : ' open'}><summary><h2>Connect a workspace</h2></summary><p>Add Dibs once in your app’s MCP settings. Choose OAuth with automatic registration.</p><p class="ask" id="connector">${html(invite.connector)}</p><button id="connector-copy" type="button">Copy MCP address</button><p id="connector-status" role="status"></p><p>Match the code here and approve only the tools your agents need. New sessions can reuse that connection. Revoke it under Saved access.</p></details>`
+        ? `<details class="card"><summary><h2>Connect a workspace</h2></summary><p>Add Dibs once in your app’s MCP settings. Choose OAuth with automatic registration.</p><p class="ask" id="connector">${html(invite.connector)}</p><button id="connector-copy" type="button">Copy MCP address</button><p id="connector-status" role="status"></p><p>Match the code in Inbox and approve only the tools your agents need. New sessions can reuse that connection. Revoke it under Saved access.</p></details>`
         : '';
     const inviting = invite
-      ? `<details class="card"${waiting.length || connection ? '' : ' open'}><summary><h2>Invite an agent</h2></summary><p>Paste this to a new agent. It holds no key or token: you still match its code and approve it here.${invite.note ? ' ' + html(invite.note) : ''}</p><p class="ask" id="invite">${html(invite.text)}</p><button id="invite-copy" type="button">Copy invite for an agent</button><p id="invite-status" role="status"></p></details>`
+      ? `<details class="card"><summary><h2>Invite an agent</h2></summary><p>Paste this to a new agent. It holds no key or token: you still match its code and approve it in Inbox.${invite.note ? ' ' + html(invite.note) : ''}</p><p class="ask" id="invite">${html(invite.text)}</p><button id="invite-copy" type="button">Copy invite for an agent</button><p id="invite-status" role="status"></p></details>`
       : '';
+    const section = (/** @type {string} */ title, /** @type {string} */ body) =>
+      `<details class="card"><summary><h2>${title}</h2></summary>${body}</details>`;
+    const sections = [
+      '<h1>Manage</h1>',
+      person ? '<p class="meta">Signed in as ' + html(person) + '</p>' : '',
+      connection,
+      inviting,
+      section(
+        `Saved access <span class="pill gray">${saved.length}</span>`,
+        `<p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>`
+      ),
+      section(
+        'Claimed work',
+        `<p class="meta">Oldest update first. Release a claim to put the task back in the queue.</p><div class="rows">${claimRows}</div>`
+      ),
+      section(
+        'Machines behind',
+        `<p class="meta">Each updates itself at its next Dibs command.</p><ul class="rows">${lagging}</ul>`
+      ),
+      section('Spaces', `<ul class="rows">${boards || empty('None')}</ul>`),
+      signOutAll
+        ? section(
+            'Owner sessions',
+            '<a class="back" href="/admin/passkey">Passkeys</a><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>'
+          )
+        : ''
+    ];
     return res.type('html').send(
       layout({
-        title: 'Requests',
-        nav: { current: 'admin', passkeys },
+        title: 'Manage',
+        nav: { current: 'manage' },
         script: invite ? inviteScript : undefined,
-        body: `${header}${connection}${inviting}<h2>Reminder inbox</h2><ul class="rows">${reminders.map((r) => '<li>' + html(r) + '</li>').join('') || empty('No reminders')}</ul><h2>Needs your answer</h2><ul class="rows">${gateRows}</ul><h2>Claimed work</h2><p class="meta">Stalest first. A claim also lapses by itself once its holder stops naming it for 12 hours. Release one to put it back in the queue.</p><div class="rows">${claimRows}</div><h2>Machines behind</h2><p class="meta">Each updates itself at its next bdh command.</p><ul class="rows">${lagging}</ul><h2>Spaces</h2><ul class="rows">${boards || empty('None')}</ul><h2>Saved access <span class="pill gray">${saved.length}</span></h2><p class="meta">A space also limits which tools a grant can use.</p><div class="rows">${rows || '<p class="meta">None</p>'}</div>${signOutAll ? '<h2>Owner sessions</h2><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>' : ''}`
+        body: sections.join('')
       })
     );
   }

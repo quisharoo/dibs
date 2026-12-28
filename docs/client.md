@@ -17,9 +17,9 @@ Open the link on your own device, check the code, review the permissions and
 approve. The installer finishes on its own. The same home reuses that client.
 
 For a disposable cloud home the agent uses `--pair-session` instead. Access
-expires 24 hours after approval. Revoke it sooner under **Saved access**.
-Discard that home when done. A fresh home needs its own approval unless the
-environment already provides a [cloud identity](#cloud-containers).
+expires 24 hours after approval. Revoke it sooner under **Manage → Saved
+access**. Discard that home when done. A fresh home needs its own approval
+unless the environment already provides a [cloud identity](#cloud-containers).
 
 The agent checks these sources in order. A configured address wins.
 
@@ -229,7 +229,7 @@ authenticated identity check; a mismatch, or a hub that names no digest, is
 refused and nothing runs. A failed or refused update keeps the installed client
 and logs to `~/.local/share/beads-hub/client/self-update.log`. Set
 `BEADS_HUB_NO_AUTO_UPDATE=1` to pin a machine. Health checks and updates report
-the client to the hub, whose `/admin` page lists machines behind.
+the client to the hub, whose **Manage** page lists machines behind.
 
 ### Finding work and writing tasks
 

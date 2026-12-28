@@ -46,6 +46,9 @@ what counts as the public interface.
 
 ### Changed
 
+- The owner bookmark `/admin` now opens **Inbox**. Select a choice, then press
+  **Send answer** to confirm. **Manage** (`/admin?view=manage`) holds setup,
+  access, claims, machines, spaces and sessions (hub-c3d6z).
 - `list` with `q` puts the best match first: ID, whole title, start of title,
   whole word, then other matches. Above 500 matches it stays newest first and
   says so. In a synthetic queue an exact title went from outside the first 100

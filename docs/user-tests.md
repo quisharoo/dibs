@@ -28,8 +28,9 @@ deal-breakers into one bead each, and search Beads before filing.
 Use a disposable test hub with a known ready task. Give a fresh agent only the
 public repo link and ask it to connect to your existing hub. Start in an app
 that supports a custom MCP connector, with none configured. The agent should
-identify the missing access and point to **Connect a workspace → Copy MCP
-address**. It must not launch a trial, install the CLI or claim a connection.
+identify the missing access and point to **Manage → Connect a workspace → Copy
+MCP address**. It must not launch a trial, install the CLI or claim a
+connection.
 
 Approve only read access for the test space. In a second fresh session of the
 same workspace, ask for the ready list. The agent should find the seeded task

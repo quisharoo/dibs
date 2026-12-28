@@ -355,6 +355,15 @@ test('named sessions require two distinct people approving identical connector t
     (await call(port, '/admin', { headers: sam })).body,
     /Signed in as sam/
   );
+  const memberPage = await call(port, '/admin', { headers: sam });
+  assert.doesNotMatch(
+    memberPage.body,
+    /view=manage|invite-copy|Work update|name="pick"/
+  );
+  assert.equal(
+    (await call(port, '/admin?view=manage', { headers: sam })).status,
+    403
+  );
   assert.equal(
     (await call(port, '/admin/passkey', { headers: sam })).status,
     403

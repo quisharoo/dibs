@@ -253,10 +253,12 @@ pass 'the owner denies a request from /admin'
 step 'Step 7: enroll this host from the owner page invite (docs/client.md, Private CA)'
 # What "Copy invite for an agent" copies: the page holds it as text, so read it
 # here as the agent would receive it, and follow only what it says.
-invite=$(admin | perl -0777 -ne 'if (/<p class="ask" id="invite">([^<]*)<\/p>/) { $_ = $1; s/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g; s/&amp;/&/g; print }')
+grep -qF 'href="/admin?view=manage"' <<< "$(admin)" || fail 'owner inbox has no Manage link'
+manage=$("${c[@]}" -f -b "$jar" "$owner/admin?view=manage")
+invite=$(printf '%s' "$manage" | perl -0777 -ne 'if (/<p class="ask" id="invite">([^<]*)<\/p>/) { $_ = $1; s/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g; s/&amp;/&/g; print }')
 printf '%s\n' "$invite"
-[[ -n $invite ]] || fail '/admin shows no agent invite'
-grep -qF 'Copy invite for an agent' <<< "$(admin)" || fail '/admin has no copy action'
+[[ -n $invite ]] || fail 'Manage shows no agent invite'
+grep -qF 'Copy invite for an agent' <<< "$manage" || fail 'Manage has no copy action'
 link=$(grep -oE 'https://[^ ]+/join' <<< "$invite")
 [[ $link == "https://$host/join" ]] || fail "the invite names $link, not https://$host/join"
 grep -qF 'dibs ready --limit 1' <<< "$invite" || fail 'the invite does not list one ready task'

@@ -35,12 +35,12 @@ test('owner can deny pending requests and revoke only the reviewed registry vers
     socket.close();
     await rm(dir, { recursive: true, force: true });
   });
-  function visit(body = '', owner = 'owner', from = origin) {
+  function visit(body = '', owner = 'owner', from = origin, path = '/admin') {
     return new Promise((resolve, reject) => {
       request(
         {
           socketPath: join(dir, 'serve.sock'),
-          path: '/admin',
+          path,
           method: body ? 'POST' : 'GET',
           headers: {
             'X-Forwarded-Host': host + ':10000',
@@ -71,12 +71,19 @@ test('owner can deny pending requests and revoke only the reviewed registry vers
   const page = await visit();
   assert.equal(page.status, 200);
   assert(page.content.includes(digest.slice(0, 12)));
-  assert(page.content.includes('desk'));
+  assert(!page.content.includes('desk'));
+  assert(page.content.includes('href="/admin?view=manage"'));
+  const manage = await visit('', 'owner', origin, '/admin?view=manage');
+  assert.equal(manage.status, 200);
+  assert(manage.content.includes('desk'));
+  assert(!manage.content.includes(hash));
   assert(!page.content.includes(hash));
   assert(!page.content.includes(digest));
   assert.equal((await visit('action=deny&id=' + id)).status, 303);
   assert.equal((await visit('action=deny&id=' + id)).status, 410);
-  const version = /name="version" value="([a-f0-9]+)"/.exec(page.content)?.[1];
+  const version = /name="version" value="([a-f0-9]+)"/.exec(
+    manage.content
+  )?.[1];
   assert(version);
   const body = 'action=revoke&actor=desk&kind=cli&version=' + version;
   assert.equal((await visit(body)).status, 400);
@@ -154,7 +161,14 @@ test('the owner page copies an agent invite that grants nothing by itself', asyn
         .end(body);
     });
   }
-  const page = await visit('/admin');
+  const inbox = await visit('/admin');
+  assert.equal(inbox.status, 200);
+  assert.doesNotMatch(
+    inbox.content,
+    /id="invite"|<script>|Saved access|Claimed work/
+  );
+  assert.match(inbox.content, /href="\/admin\?view=manage"/);
+  const page = await visit('/admin?view=manage');
   assert.equal(page.status, 200);
   assert.match(
     page.content,
@@ -192,7 +206,7 @@ test('the owner page copies an agent invite that grants nothing by itself', asyn
 
   assert.ok(!page.content.includes('id="connector"'));
   app.admin.attach({ list: () => [], revoke: () => false });
-  const connected = await visit('/admin');
+  const connected = await visit('/admin?view=manage');
   assert.ok(
     connected.content.includes('id="connector">https://hub.owner.test/mcp</p>')
   );
@@ -201,6 +215,7 @@ test('the owner page copies an agent invite that grants nothing by itself', asyn
       connected.content.indexOf('Invite an agent')
   );
   assert.equal((await visit('/admin', '', 'stranger')).status, 403);
+  assert.equal((await visit('/admin?view=manage', '', 'stranger')).status, 403);
 
   // Following the invite from a clean machine: the link serves the guide for
   // this hub, the first install only queues a request, and the new key has
