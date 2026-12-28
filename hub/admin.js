@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { formScript, inboxScript } from './feedback.js';
 import { prioritise, withGateLock } from './gates.js';
 import { parseGate } from './human-gate.js';
 import { answerOf, askOf, resolveWithCore, signed } from './inbox.js';
@@ -37,14 +38,19 @@ export function agentInvite(host, privateCa = false) {
  * Copies the invite. Served inline on Manage and allowed by its CSP hash; it
  * makes no requests. Without it the invite is still selectable text.
  */
-export const inviteScript = `function copy(id,done){
+export const inviteScript =
+  formScript +
+  `function copy(id,done){
   const button=document.getElementById(id+'-copy');
   if(!button)return;
   const text=document.getElementById(id);
   const statusLine=document.getElementById(id+'-status');
   button.addEventListener('click',async()=>{
+    if(!action.start(button,'Copying…'))return;
+    statusLine.textContent='';
     try{await navigator.clipboard.writeText(text.textContent);statusLine.textContent=done;}
     catch{getSelection().selectAllChildren(text);statusLine.textContent='Copying was blocked. The text is selected. Copy it by hand.';}
+    finally{action.finish();}
   });
 }
 copy('invite','Copied. Paste it to the agent.');
@@ -208,7 +214,7 @@ function ownerInbox({
   const list = (rows) =>
     `<ul class="requests">${rows.map((row) => gateRow(row, total === 1 || (row.group === 'now' && immediate === 1))).join('')}</ul>`;
   const sections = [
-    `<div class="heading"><h1>${heading}</h1><a class="back" href="/admin">Refresh</a></div>`,
+    `<div class="heading" data-inbox><h1>${heading}</h1><a class="back" href="/admin">Refresh</a></div>`,
     links ? `<nav class="jump" aria-label="Other requests">${links}</nav>` : '',
     person ? `<p class="note">Signed in as ${html(person)}</p>` : '',
     receipt ? `<p class="receipt" role="status">${html(receipt)}</p>` : '',
@@ -222,10 +228,10 @@ function ownerInbox({
       ? `<p class="lede">${member ? 'No connection requests to review.' : 'Nothing waiting for your answer.'}</p>`
       : '',
     pending.length
-      ? `<details class="row attention"${immediate === pending.length ? ' open' : ''}><summary><span class="t">${count(pending.length, 'connection request')}</span><span class="s">Review before expiry</span><span class="n" aria-hidden="true"></span></summary>${connections(pending)}</details>`
+      ? `<details class="row attention" data-connections${immediate === pending.length ? ' open' : ''}><summary><span class="t">${count(pending.length, 'connection request')}</span><span class="s">Review before expiry</span><span class="n" aria-hidden="true"></span></summary>${connections(pending)}</details>`
       : '',
     reminders?.length
-      ? `<details class="row attention"${immediate === reminders.length ? ' open' : ''}><summary><span class="t">${count(reminders.length, 'reminder')} due</span><span class="n" aria-hidden="true"></span></summary><ul class="rows">${reminders.map((r) => `<li>${html(r)}</li>`).join('')}</ul></details>`
+      ? `<details class="row attention" data-reminders${immediate === reminders.length ? ' open' : ''}><summary><span class="t">${count(reminders.length, 'reminder')} due</span><span class="n" aria-hidden="true"></span></summary><ul class="rows">${reminders.map((r) => `<li>${html(r)}</li>`).join('')}</ul></details>`
       : '',
     now.length ? `<h2 class="sr">Needs your answer now</h2>${list(now)}` : '',
     ...following.map(
@@ -239,6 +245,7 @@ function ownerInbox({
   ];
   return layout({
     title: 'Inbox',
+    script: inboxScript,
     nav: { current: 'admin', member },
     body: sections.join('')
   });
@@ -326,6 +333,7 @@ export function administration(
     if (req.method === 'POST') {
       const form = new URLSearchParams(res.locals.raw_body.toString('utf8'));
       const action = form.get('action');
+      const inline = !manage && req.get?.('accept') === 'application/json';
       if (member && action !== 'deny') return res.sendStatus(403);
       if (action === 'sign-out-all' && signOutAll) return signOutAll(res);
       if (action === 'answer') {
@@ -357,7 +365,11 @@ export function administration(
             outcome
           );
           confirmation = [
-            ask?.kind === 'task' ? 'Reported done.' : 'Answer recorded.',
+            ask?.kind === 'task'
+              ? 'Reported done.'
+              : inline && choice
+                ? '“' + choice + '” recorded.'
+                : 'Answer recorded.',
             queued &&
               count(queued, 'task') +
                 (ask?.kind === 'task'
@@ -379,12 +391,15 @@ export function administration(
               body: '<div class="notice bad" role="alert"><h1>Answer not recorded</h1><p>This request may have changed. Check your inbox before answering again.</p></div><div class="actions"><a class="btn block" href="/admin">Back to inbox</a></div>'
             })
           );
+        if (inline) return res.json({ confirmation });
         const receipt = randomUUID();
         receipts.set(receipt, confirmation);
         setTimeout(() => receipts.delete(receipt), 60000).unref();
         return res.redirect(303, '/admin?receipt=' + receipt);
       } else if (action === 'deny') {
         if (!deny(form.get('id') ?? '')) return res.sendStatus(410);
+        if (inline)
+          return res.json({ confirmation: 'Connection request cancelled.' });
       } else if (action === 'release' && form.get('confirm') === 'yes') {
         const outcome = await release({
           id: form.get('id') ?? '',
@@ -477,7 +492,7 @@ export function administration(
         list
           .map(
             (c) =>
-              `<details class="row"><summary><span class="t"><span class="dot wait" aria-hidden="true"></span>${html(c.id)}</span><span class="s">${html(c.holder)} · claimed ${html(ago(c.started))}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body"><p class="meta">${html(c.title)}</p><p class="meta">Status ${html(c.status)} · lease ${c.heartbeat ? 'renewed ' + html(ago(c.heartbeat)) : 'none'} · last change ${html(ago(c.updated))}</p>${c.dispatched ? '<p class="meta">Dispatched work goes straight back to the queue and may be picked up again at once.</p>' : ''}${c.pr ? `<p class="meta">Names PR ${html(c.pr)}, which can still merge itself after a release.</p>` : ''}<form method="post"><input type="hidden" name="id" value="${html(c.id)}"><input type="hidden" name="holder" value="${html(c.holder)}"><input type="hidden" name="updated" value="${html(c.updated ?? '')}"><label class="field">Why (saved in the notes) <input name="reason" maxlength="500" placeholder="abandoned"></label><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Release ${html(c.holder)}'s claim on ${html(c.id)}</label><button class="textbtn small" name="action" value="release">Release claim</button></form></div></details>`
+              `<details class="row"><summary><span class="t"><span class="dot wait" aria-hidden="true"></span>${html(c.id)}</span><span class="s">${html(c.holder)} · claimed ${html(ago(c.started))}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body"><p class="meta">${html(c.title)}</p><p class="meta">Status ${html(c.status)} · lease ${c.heartbeat ? 'renewed ' + html(ago(c.heartbeat)) : 'none'} · last change ${html(ago(c.updated))}</p>${c.dispatched ? '<p class="meta">Dispatched work goes straight back to the queue and may be picked up again at once.</p>' : ''}${c.pr ? `<p class="meta">Names PR ${html(c.pr)}, which can still merge itself after a release.</p>` : ''}<form method="post" data-pending="Releasing…"><input type="hidden" name="id" value="${html(c.id)}"><input type="hidden" name="holder" value="${html(c.holder)}"><input type="hidden" name="updated" value="${html(c.updated ?? '')}"><label class="field">Why (saved in the notes) <input name="reason" maxlength="500" placeholder="abandoned"></label><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Release ${html(c.holder)}'s claim on ${html(c.id)}</label><button class="textbtn small" name="action" value="release">Release claim</button></form></div></details>`
           )
           .join('') || '<p class="meta">Nothing claimed</p>',
       () =>
@@ -510,7 +525,7 @@ export function administration(
           )
           .join('');
         const total = Object.values(grants).flat().length;
-        return `<details class="row"><summary><span class="t"><span class="dot" aria-hidden="true"></span>${html(actor)}</span><span class="s">${html(label ?? kind)} · ${count(total, 'tool')}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body">${approvedBy ? '<p>Approved by ' + html(approvedBy.join(' and ')) + '</p>' : ''}${scopes}<form method="post"><input type="hidden" name="kind" value="${html(kind)}"><input type="hidden" name="actor" value="${html(actor)}"><input type="hidden" name="version" value="${html(version)}"><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Remove all access for ${html(actor)}</label><button class="textbtn small" name="action" value="revoke">Revoke access</button></form></div></details>`;
+        return `<details class="row"><summary><span class="t"><span class="dot" aria-hidden="true"></span>${html(actor)}</span><span class="s">${html(label ?? kind)} · ${count(total, 'tool')}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body">${approvedBy ? '<p>Approved by ' + html(approvedBy.join(' and ')) + '</p>' : ''}${scopes}<form method="post" data-pending="Revoking…"><input type="hidden" name="kind" value="${html(kind)}"><input type="hidden" name="actor" value="${html(actor)}"><input type="hidden" name="version" value="${html(version)}"><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Remove all access for ${html(actor)}</label><button class="textbtn small" name="action" value="revoke">Revoke access</button></form></div></details>`;
       })
       .join('');
     const connection =
@@ -543,7 +558,7 @@ export function administration(
       signOutAll
         ? section(
             'Owner sessions',
-            '<a class="back" href="/admin/passkey">Passkeys</a><form method="post"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>'
+            '<a class="back" href="/admin/passkey">Passkeys</a><form method="post" data-pending="Signing out…"><button class="textbtn small" name="action" value="sign-out-all">Sign out all devices</button></form>'
           )
         : ''
     ];
@@ -551,7 +566,7 @@ export function administration(
       layout({
         title: 'Manage',
         nav: { current: 'manage' },
-        script: invite ? inviteScript : undefined,
+        script: inviteScript,
         body: sections.join('')
       })
     );

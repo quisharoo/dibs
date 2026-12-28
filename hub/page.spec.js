@@ -12,6 +12,7 @@ import { approvedPage, stoppedPage } from './approval-page.js';
 import { cliReadTools, cliTools } from './cli.js';
 import { assertInlineAllowed } from './csp-fixture.js';
 import { enrollment, listenPrivate } from './enroll.js';
+import { formScriptHash, inboxScriptHash } from './feedback.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 import { styleHash } from './page.js';
 import { passkeyScriptHash } from './passkey.js';
@@ -24,7 +25,12 @@ const authority = host + ':10000';
 const key = 'example-owner-key-'.padEnd(64, '0');
 const style = `default-src 'none'; style-src 'sha256-${styleHash}'; `;
 const CSP = {
-  plain: style + `frame-ancestors 'none'; form-action 'self'`,
+  inbox:
+    style +
+    `script-src 'sha256-${inboxScriptHash}'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'`,
+  form:
+    style +
+    `script-src 'sha256-${formScriptHash}'; frame-ancestors 'none'; form-action 'self'`,
   invite:
     style +
     `script-src 'sha256-${inviteScriptHash}'; frame-ancestors 'none'; form-action 'self'`,
@@ -119,9 +125,9 @@ test('each owner page sends exactly its policy and runs only hashed code', async
   const pages = [
     ['/admin/login', {}, CSP.passkey, 1],
     ['/admin/passkey', session, CSP.passkey, 1],
-    ['/admin', session, CSP.plain, 0],
+    ['/admin', session, CSP.inbox, 1],
     ['/admin?view=manage', session, CSP.invite, 1],
-    [path, session, CSP.plain, 0]
+    [path, session, CSP.form, 1]
   ];
   for (const [page, headers, policy, scripts] of pages) {
     const reply = await call(owner, String(page), {
@@ -162,14 +168,17 @@ test('the approve page keeps the fields the approval reads, and deny posts to /a
     'machines default to every tool'
   );
   assert.equal((form.match(/<input/g) ?? []).length, cliTools.length);
-  assert.match(form, /<button class="go block">Approve<\/button>/);
   assert.match(
     form,
-    /<button class="btn block" name="access" value="view">Approve view only<\/button>/
+    /<button class="go block" data-pending="Approving…">Approve<\/button>/
   );
   assert.match(
     form,
-    /<button class="textbtn" form="deny" name="action" value="deny">Deny request<\/button>/
+    /<button class="btn block" data-pending="Approving view only…" name="access" value="view">Approve view only<\/button>/
+  );
+  assert.match(
+    form,
+    /<button class="textbtn" data-pending="Denying…" form="deny" name="action" value="deny">Deny request<\/button>/
   );
   assert.ok(
     page.body.includes(
@@ -202,7 +211,7 @@ test('the approve page keeps the fields the approval reads, and deny posts to /a
   assert.equal(empty.status, 400);
   assert.match(empty.body, /Select at least one tool\./);
   assert.ok(empty.body.includes(`href="${path}"`));
-  assert.equal(csp(empty), CSP.plain);
+  assert.equal(csp(empty), CSP.form);
 
   const admin = await call(owner, '/admin', { headers: session });
   assert.ok(
@@ -228,7 +237,7 @@ test('the approve page keeps the fields the approval reads, and deny posts to /a
   assert.equal(ended.status, 410);
   assert.match(String(ended.headers['content-type']), /^text\/html/);
   assert.match(ended.body, /This link has ended/);
-  assert.equal(csp(ended), CSP.plain);
+  assert.equal(csp(ended), CSP.form);
 });
 
 test('the approval confirmation is a page with next steps and a way back', async (t) => {
@@ -264,7 +273,7 @@ test('the approval confirmation is a page with next steps and a way back', async
     page,
     /<a class="btn go block" href="\/admin">Back to inbox<\/a>/
   );
-  assertInlineAllowed(page, CSP.plain);
+  assertInlineAllowed(page, CSP.form);
 
   const app = approvedPage({
     entry: {
@@ -298,7 +307,7 @@ test('the approval confirmation is a page with next steps and a way back', async
   assert.match(String(done.headers['content-type']), /^text\/html/);
   assert.match(done.body, /<h1>laptop-01 is approved<\/h1>/);
   assert.match(done.body, /2 tools: 1 view, 1 change/);
-  assert.equal(csp(done), CSP.plain);
+  assert.equal(csp(done), CSP.form);
 
   // The view-only button drops every change tool, ticked or not.
   const second = await ownerKeyHub(t);
@@ -340,13 +349,15 @@ test('Tailscale owner pages carry no passkey link or script', async (t) => {
     headers
   });
   const management = await call(target, '/admin?view=manage', { headers });
-  assert.equal(csp(admin), CSP.plain);
+  assert.equal(csp(admin), CSP.inbox);
   assert.equal(csp(management), CSP.invite);
-  assert.equal(csp(approve), CSP.plain);
+  assert.equal(csp(approve), CSP.form);
   for (const page of [admin, management, approve]) {
     assert.equal(page.status, 200);
     assert.doesNotMatch(page.body, /passkey/i);
     assertInlineAllowed(page.body, csp(page));
   }
-  assert.doesNotMatch(approve.body, /<script/);
+  assert.deepEqual(assertInlineAllowed(approve.body, csp(approve)), [
+    formScriptHash
+  ]);
 });

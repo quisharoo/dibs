@@ -9,7 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { agentInvite, inviteScript, inviteScriptHash } from './admin.js';
+import { assertInlineAllowed } from './csp-fixture.js';
 import { enrollment, listenPrivate } from './enroll.js';
+import { formScriptHash, inboxScriptHash } from './feedback.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 
 test('owner can deny pending requests and revoke only the reviewed registry version', async (t) => {
@@ -35,7 +37,13 @@ test('owner can deny pending requests and revoke only the reviewed registry vers
     socket.close();
     await rm(dir, { recursive: true, force: true });
   });
-  function visit(body = '', owner = 'owner', from = origin, path = '/admin') {
+  function visit(
+    body = '',
+    owner = 'owner',
+    from = origin,
+    path = '/admin',
+    accept = 'text/html'
+  ) {
     return new Promise((resolve, reject) => {
       request(
         {
@@ -45,7 +53,8 @@ test('owner can deny pending requests and revoke only the reviewed registry vers
           headers: {
             'X-Forwarded-Host': host + ':10000',
             'Tailscale-User-Login': owner,
-            Origin: from
+            Origin: from,
+            Accept: accept
           }
         },
         (res) => {
@@ -81,6 +90,27 @@ test('owner can deny pending requests and revoke only the reviewed registry vers
   assert(!page.content.includes(digest));
   assert.equal((await visit('action=deny&id=' + id)).status, 303);
   assert.equal((await visit('action=deny&id=' + id)).status, 410);
+  const other = await (
+    await fetch(base + '/enroll', {
+      method: 'POST',
+      body: randomBytes(32).toString('hex')
+    })
+  ).text();
+  const cancel = (from = origin) =>
+    visit(
+      'action=deny&id=' + new URL(other).pathname.split('/').pop(),
+      'owner',
+      from,
+      '/admin',
+      'application/json'
+    );
+  assert.equal((await cancel('null')).status, 403);
+  const denied = await cancel();
+  assert.equal(denied.status, 200);
+  assert.deepEqual(JSON.parse(denied.content), {
+    confirmation: 'Connection request cancelled.'
+  });
+  assert.equal((await cancel()).status, 410);
   const version = /name="version" value="([a-f0-9]+)"/.exec(
     manage.content
   )?.[1];
@@ -163,10 +193,10 @@ test('the owner page copies an agent invite that grants nothing by itself', asyn
   }
   const inbox = await visit('/admin');
   assert.equal(inbox.status, 200);
-  assert.doesNotMatch(
-    inbox.content,
-    /id="invite"|<script>|Saved access|Claimed work/
-  );
+  assert.doesNotMatch(inbox.content, /id="invite"|Saved access|Claimed work/);
+  assert.deepEqual(assertInlineAllowed(inbox.content, inbox.csp), [
+    inboxScriptHash
+  ]);
   assert.match(inbox.content, /href="\/admin\?view=manage"/);
   const page = await visit('/admin?view=manage');
   assert.equal(page.status, 200);
@@ -246,8 +276,10 @@ test('the owner page copies an agent invite that grants nothing by itself', asyn
   const consent = await visit(approval.pathname);
   assert.equal(consent.status, 200);
   assert.ok(consent.content.includes(digest.slice(0, 12)));
-  // Pages other than /admin still run no script.
-  assert.ok(!consent.csp.includes('script-src'));
+  assert.deepEqual(assertInlineAllowed(consent.content, consent.csp), [
+    formScriptHash
+  ]);
+  assert.ok(!consent.csp.includes('connect-src'));
   if (spawnSync('flock', ['--version']).status === 0) {
     const approved = await visit(approval.pathname, 'work=context');
     assert.equal(approved.status, 200, approved.content);

@@ -11,6 +11,7 @@ import { createAutomationApp } from './automation.js';
 import { registerSpaces } from './connector.js';
 import { assertInlineAllowed } from './csp-fixture.js';
 import { conventionsRoute, enrollment, listenPrivate } from './enroll.js';
+import { formScriptHash } from './feedback.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 import { itemTools } from './item-tools.js';
 import { serveMcp } from './mcp.js';
@@ -651,13 +652,15 @@ async function authorize(
         ? /Dibs spaces and tools/
         : /work space/
   );
-  // Consent adds only the stylesheet hash; form targets are unchanged.
+  // Consent permits only its own form feedback. Form targets stay unchanged.
   const consentPolicy = String(page.headers.get('content-security-policy'));
   assert.equal(
     consentPolicy,
-    `default-src 'none'; style-src 'sha256-${styleHash}'; frame-ancestors 'none'; form-action 'self' https://github.com ${new URL(CALLBACK).origin}`
+    `default-src 'none'; style-src 'sha256-${styleHash}'; script-src 'sha256-${formScriptHash}'; frame-ancestors 'none'; form-action 'self' https://github.com ${new URL(CALLBACK).origin}`
   );
-  assert.equal(assertInlineAllowed(consentPage, consentPolicy).length, 0);
+  assert.deepEqual(assertInlineAllowed(consentPage, consentPolicy), [
+    formScriptHash
+  ]);
   assert.match(consentPage, /name="accept" value="true">Allow</);
   assert.match(consentPage, /name="accept" value="false">Deny</);
   const accept = (browserSession = session) =>

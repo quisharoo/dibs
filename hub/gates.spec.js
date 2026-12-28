@@ -132,8 +132,15 @@ test('owner page validates the live gate and applies each answer once', async (t
   const version = (markup) =>
     markup.match(/name="version" value="(\w+)"/)?.[1] ?? '';
   let location = '';
+  let confirmation;
   /** @param {string} pick */
-  async function post(pick, comment = '', member = false, markup = shown) {
+  async function post(
+    pick,
+    comment = '',
+    member = false,
+    markup = shown,
+    inline = false
+  ) {
     const raw_body = new URLSearchParams({
       action: 'answer',
       id: gate.id,
@@ -144,6 +151,11 @@ test('owner page validates the live gate and applies each answer once', async (t
     let status = 0;
     const res = {
       locals: { raw_body },
+      json(/** @type {unknown} */ data) {
+        assert.equal(open, false, 'confirm only after the gate closes');
+        confirmation = data;
+        status = 200;
+      },
       status(/** @type {number} */ code) {
         status = code;
         return this;
@@ -158,7 +170,11 @@ test('owner page validates the live gate and applies each answer once', async (t
       }
     };
     await admin.handle(
-      /** @type {any} */ ({ method: 'POST' }),
+      /** @type {any} */ ({
+        method: 'POST',
+        get: (/** @type {string} */ name) =>
+          inline && name === 'accept' ? 'application/json' : undefined
+      }),
       /** @type {any} */ (res),
       undefined,
       undefined,
@@ -167,6 +183,7 @@ test('owner page validates the live gate and applies each answer once', async (t
     );
     return status;
   }
+  assert.equal(await post('0', '', true, shown, true), 403);
   assert.equal(await post('0', '', true), 403);
   assert.equal(await post('5'), 409);
   assert.equal(await post('comment', '   '), 409);
@@ -203,6 +220,21 @@ test('owner page validates the live gate and applies each answer once', async (t
   assert.equal(await post('comment', 'Wait'), 303);
   assert.match(writes[4].patch.append_notes, /Owner answered: Wait/);
   open = true;
+  assert.equal(await post('0', '', false, shown, true), 200);
+  assert.deepEqual(confirmation, {
+    confirmation: '“Cancel” recorded. 1 task queued for follow-up.'
+  });
+  assert.equal(await post('0', '', false, shown, true), 409);
+  assert.equal(writes.length, 8);
+  open = true;
+  assert.equal(
+    await post('comment', 'private response', false, shown, true),
+    200
+  );
+  assert.deepEqual(confirmation, {
+    confirmation: 'Answer recorded. 1 task queued for follow-up.'
+  });
+  open = true;
   gate.description = JSON.stringify(EXAMPLES[1]);
   assert.equal(await post('0'), 409);
   const task = await page(gates);
@@ -217,7 +249,7 @@ test('owner page validates the live gate and applies each answer once', async (t
     /Reported done. 1 task queued for verification/
   );
   assert.match(
-    writes[6].patch.append_notes,
+    writes[10].patch.append_notes,
     /Owner reports done.*Verify in the system/
   );
 });

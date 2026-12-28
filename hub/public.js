@@ -12,6 +12,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { decodeGrant, registerSpaces, spaceInstructions } from './connector.js';
+import { formScript, formScriptHash } from './feedback.js';
 import { bearerToken, clientAddress, createGatewayApp } from './http.js';
 import { usesItems } from './item-tools.js';
 import { serveMcp } from './mcp.js';
@@ -45,7 +46,9 @@ export function approvalSteps(ownerKey) {
       };
 }
 // Poll without consuming the one-use proof or creating more requests.
-const poll = `const form=document.querySelector('form');
+const poll =
+  formScript +
+  `const form=document.querySelector('form');
 const statusLine=document.getElementById('status');
 let submitting=false;
 form.addEventListener('submit',()=>{submitting=true;});
@@ -435,8 +438,8 @@ export async function createPublicApp(gateway, config) {
       .join(' ');
     const buttons =
       action === LOGIN
-        ? `<button class="go block">${message}</button>`
-        : '<button class="go block" name="accept" value="true">Allow</button><button class="textbtn" name="accept" value="false">Deny</button>';
+        ? `<button class="go block" data-pending="Connecting…">${message}</button>`
+        : '<button class="go block" data-pending="Allowing…" name="accept" value="true">Allow</button><button class="textbtn" data-pending="Denying…" name="accept" value="false">Deny</button>';
     const heading =
       action === LOGIN
         ? '<h1>Connect an app to Dibs</h1><p class="lede">The hub owner decides which spaces each app can use.</p>'
@@ -444,12 +447,13 @@ export async function createPublicApp(gateway, config) {
     response
       .set({
         'Cache-Control': 'no-store',
-        'Content-Security-Policy': `default-src 'none'; style-src 'sha256-${styleHash}'; frame-ancestors 'none'; form-action 'self' https://github.com ${allowedOrigins}`,
+        'Content-Security-Policy': `default-src 'none'; style-src 'sha256-${styleHash}'; script-src 'sha256-${formScriptHash}'; frame-ancestors 'none'; form-action 'self' https://github.com ${allowedOrigins}`,
         'Referrer-Policy': 'same-origin'
       })
       .type('html')
       .send(
         layout({
+          script: formScript,
           title: action === LOGIN ? 'Connect an app' : 'Allow access',
           body: `${heading}${consent}<form method="post" action="${action}"><input type="hidden" name="oauth_query" value="${escapeAttribute(query)}"><div class="actions">${buttons}</div></form>`
         })
@@ -506,7 +510,7 @@ export async function createPublicApp(gateway, config) {
             layout({
               title: `Approve ${space === 'work' ? 'Dibs' : space}`,
               script: poll,
-              body: `<p class="over">Waiting for the owner</p><h1>Approve ${html(space === 'work' ? 'Dibs' : space)} access</h1>${matchCode(digest.slice(0, 12), 'The owner checks this code before approving.')}<ol class="steps"><li>${steps.open}</li><li>Select the request with this code, check the ${html(space === 'work' ? 'Dibs' : space)} tools and tap Approve. ${steps.here}, <a href="${html(grant.url)}" target="_blank" rel="noreferrer">open the approval page here</a>.</li></ol><div class="notice"><p id="status" role="status">Waiting for approval. This page checks automatically.</p></div><form method="post" data-digest="${digest}"><input type="hidden" name="oauth_query" value="${escapeAttribute(oauth_query)}"><input type="hidden" name="proof" value="${escapeAttribute(nonce)}"><div class="actions"><button class="block">Check now</button></div></form>`
+              body: `<p class="over">Waiting for the owner</p><h1>Approve ${html(space === 'work' ? 'Dibs' : space)} access</h1>${matchCode(digest.slice(0, 12), 'The owner checks this code before approving.')}<ol class="steps"><li>${steps.open}</li><li>Select the request with this code, check the ${html(space === 'work' ? 'Dibs' : space)} tools and tap Approve. ${steps.here}, <a href="${html(grant.url)}" target="_blank" rel="noreferrer">open the approval page here</a>.</li></ol><div class="notice"><p id="status" role="status">Waiting for approval. This page checks automatically.</p></div><form method="post" data-pending="Checking…" data-digest="${digest}"><input type="hidden" name="oauth_query" value="${escapeAttribute(oauth_query)}"><input type="hidden" name="proof" value="${escapeAttribute(nonce)}"><div class="actions"><button class="block">Check now</button></div></form>`
             })
           );
       }
