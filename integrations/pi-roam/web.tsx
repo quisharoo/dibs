@@ -125,9 +125,13 @@ const empty = [] as const;
 function Board() {
 	const queue = useHeld(Queue, {}, empty);
 	const root = useWorkspace(PI_WORKSPACE, ["info"] as const);
-	if (queue.kind === "loading" || root.kind === "loading") return <p>Connecting…</p>;
+	if (queue.kind === "loading" || root.kind === "loading") return <output className={s.wrap}>Connecting…</output>;
 	if (queue.kind !== "ready" || root.kind !== "ready")
-		return <p>{queue.kind === "failed" ? queue.error : "Dibs requires Pi owner access."}</p>;
+		return (
+			<p className={s.wrap} role="alert">
+				{queue.kind === "failed" ? queue.error : "Dibs requires Pi owner access."}
+			</p>
+		);
 	return <Tasks held={queue.held} place={root.held.data.info.workspace} />;
 }
 function Tasks({ held, place }: { held: Held<typeof Queue, typeof empty>; place: WorkspaceId }) {
@@ -186,13 +190,14 @@ function Tasks({ held, place }: { held: Held<typeof Queue, typeof empty>; place:
 				<input
 					className={s.search}
 					type="search"
+					aria-label="Search by task, ID or assignee"
 					placeholder="Search by task, ID or assignee"
 					value={q}
 					onChange={(e) => search(e.target.value)}
 				/>
 				<div className={s.tabs}>
 					{["all", ...new Set(tasks.map((t) => t.status))].map((k) => (
-						<button type="button" key={k} className={k === filter ? s.primary : s.pill} onClick={() => pick(k)}>
+						<button type="button" key={k} className={s.pill} aria-pressed={k === filter} onClick={() => pick(k)}>
 							{k.replaceAll("_", " ")} ·{" "}
 							{k === "all" ? tasks.length : tasks.filter((t) => t.status === k).length}
 						</button>
