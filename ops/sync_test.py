@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from urllib.parse import unquote
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
 from fake_commands import Hub
@@ -18,6 +19,10 @@ sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sync)
 # The example is the fixture, so it cannot drift from what the code reads.
 sync.configure(json.loads(Path(__file__).with_name("ops.json.example").read_text()))
+# Applied runs record outages here; keep them off the machine's real state.
+_state = tempfile.TemporaryDirectory()
+unittest.addModuleCleanup(_state.cleanup)
+sync.SENTRY_DOWN = Path(_state.name) / "sentry-unreachable"
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 QUIET = (NOW - timedelta(hours=1)).isoformat().replace("+00:00", "Z")
@@ -1506,6 +1511,26 @@ class Heartbeat(unittest.TestCase):
             self.assertTrue(sync.main())
             ping.assert_not_called()
 
+    def test_sentry_being_unreachable_still_pings_and_closes_nothing(self):
+        """The heartbeat says the job runs. A Sentry blip once looked like a dead job."""
+        hub = Hub()
+        hub.reply("bdh", "list", value=lambda: list(hub.beads.values()))
+        hub.beads["hub-error"] = dict(id="hub-error", external_ref=sync.ITEM_ERRORS, status="open", revision=1)
+        with tempfile.TemporaryDirectory() as root, patch.dict(sync.os.environ, OPS_SYNC_LOCK=root + "/lock"), \
+                patch("sys.argv", ["sync", "--apply"]), patch("urllib.request.urlopen") as ping, \
+                patch.multiple(sync, CONFIG=Path(root), load_config=lambda: {}, configure=lambda config: None,
+                               SENTRY_DOWN=Path(root) / "down",
+                               HEARTBEAT_URL=self.URL, command=hub, PR_REPOS=[], REVIEWED_REPOS=[], WORKFLOWS=[],
+                               host_health=lambda *_: [], hub_deploy_lag=lambda *_: [], betterstack=lambda _: [],
+                               testflight=lambda _: []), \
+                patch.object(sync, "sentry", side_effect=TimeoutError("read timed out")) as source:
+            self.assertFalse(sync.main())
+            ping.assert_called_once_with(self.URL, timeout=10)
+            self.assertFalse(hub.matching("bdh", "close"))
+            source.side_effect = HTTPError("https://sentry.io", 401, "Unauthorized", {}, None)
+            self.assertTrue(sync.main())
+            ping.assert_called_once()
+
     URL = "https://heartbeat.example/ops-sync"
 
     def finish(self, errors, apply, url=URL, ping=None):
@@ -1537,6 +1562,57 @@ class Heartbeat(unittest.TestCase):
     def test_the_example_config_does_not_ping(self):
         self.assertIsNone(json.loads(Path(sync.__file__).with_name("ops.json.example").read_text()).get("heartbeat_url"))
 
+
+
+class SentryOutage(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.down = Path(temp.name) / "state/sentry-unreachable"
+        self.enterContext(patch.object(sync, "SENTRY_DOWN", self.down))
+        self.sentry = self.enterContext(patch.object(sync, "sentry", side_effect=TimeoutError("read timed out")))
+        self.existing = {}
+
+    def poll(self, minutes, apply=True):
+        return list(sync.sentry_or_outage(self.existing, NOW + timedelta(minutes=minutes), apply, []))
+
+    def test_an_hour_of_failures_files_one_bead_that_recovery_closes(self):
+        self.assertEqual(self.poll(0), [])
+        self.sentry.side_effect = HTTPError("https://sentry.io", 502, "Bad Gateway", {}, None)
+        self.assertEqual(self.poll(59), [])
+        item, = self.poll(60)
+        self.assertTrue(item[0].startswith(sync.SOURCES))
+        hub = Hub()
+        hub.reply("bdh", "create", value={"id": "hub-out"})
+        with patch.object(sync, "command", hub):
+            sync.reconcile(item, self.existing, True)
+            create, = hub.matching("bdh", "create")
+            bead = dict(id="hub-out", external_ref=item[0], status="open", revision=1,
+                        description=create[create.index("-d") + 1])
+            hub.beads["hub-out"] = self.existing[item[0]] = bead
+            again, = self.poll(70)
+            sync.reconcile(again, self.existing, True)
+            self.assertEqual(len(hub.matching("bdh", "create")), 1)
+            self.assertFalse(hub.matching("bdh", "update"))
+            self.sentry.side_effect = None
+            self.sentry.return_value = []
+            recovered, = self.poll(80)
+            sync.reconcile(recovered, self.existing, True)
+            self.assertEqual(len(hub.matching("bdh", "close", "hub-out")), 1)
+
+    def test_a_successful_read_restarts_the_clock(self):
+        self.poll(0)
+        self.sentry.side_effect = None
+        self.sentry.return_value = ["issue"]
+        self.assertEqual(self.poll(50), ["issue"])
+        self.sentry.side_effect = URLError("no route")
+        self.assertEqual(self.poll(70), [])
+        self.assertEqual(self.poll(129), [])
+        self.assertEqual(len(self.poll(130)), 1)
+
+    def test_a_dry_run_records_nothing(self):
+        self.assertEqual(self.poll(0, apply=False), [])
+        self.assertFalse(self.down.exists())
 
 
 class ParkLabel(unittest.TestCase):

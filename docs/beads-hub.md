@@ -1009,10 +1009,14 @@ webhooks; the timer alone still lands everything.
 
 Set `heartbeat_url` in `~/.config/beads-hub/ops.json` to a Better Stack
 heartbeat URL (period 10 minutes, grace 20). Only an applied run with no errors
-pings it. A failure the next run doesn't fix, or a stopped timer, raises one
-Better Stack incident, and the next clean run resolves it. A missed ping is the
-signal, so the run doesn't fail when Better Stack is unreachable. Read the cause
-with `journalctl --user -u beads-hub-ops-sync`.
+pings it. Sentry not answering (a timeout, connection failure or 5xx) is not an
+error of the run: it still pings, and an hour without a successful read opens
+one bead that closes when Sentry answers. `OPS_SENTRY_DOWN` overrides where the
+outage's start is kept (`~/.local/state/beads-hub/sentry-unreachable`). A
+failure the next run doesn't fix, or a stopped timer, raises one Better Stack
+incident, and the next clean run resolves it. A missed ping is the signal, so
+the run doesn't fail when Better Stack is unreachable. Read the cause with
+`journalctl --user -u beads-hub-ops-sync`.
 
 ## Infrastructure failures
 
