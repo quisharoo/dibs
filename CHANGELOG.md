@@ -13,7 +13,8 @@ what counts as the public interface.
 
 ### Added
 
-- `ops.json` accepts `app_feedback`: ops-sync files each in-app feedback report as a triage bead, read with a read-only key.
+- `ops.json` accepts `app_feedback`: ops-sync files each in-app feedback report
+  as a triage bead, read with a read-only key.
 
 ### Security
 
