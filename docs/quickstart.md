@@ -132,8 +132,8 @@ machine.
 - Remove `~/.config/beads-hub` and `~/.local/share/beads-hub/client`. If you
   used `--setup-path`, remove the marked PATH entry from your shell settings.
   The installer also disables bd usage metrics.
-- Remove `~/.local/state/dibs-attention` and `~/.local/state/dibs/pickup` when
-  you no longer need their state.
+- Remove `~/.local/state/dibs-attention`, `~/.local/state/dibs/pickup` and
+  `~/.local/state/dibs/replies` when you no longer need their state.
 
 <!-- /generated:undo -->
 

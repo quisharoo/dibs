@@ -927,14 +927,25 @@ only secrets):
 
 `targets`: One entry per agent to wake.
 
-| Field      | Required | Meaning                                                                                                                                                     |
-| ---------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `label`    | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.                                                                                  |
-| `url`      | Yes      | HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.                                                                                                  |
-| `bearer`   | No       | Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.                                                                          |
-| `filed_by` | No       | This agent's machine name in Dibs. Set it to also POST `{"label", "ids", "event": "closed"}` when another machine closes a `handoff-*` bead this one filed. |
+| Field      | Required | Meaning                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`    | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`.                                                                                                                                                                                                                                                                                                                                      |
+| `url`      | Yes      | HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.                                                                                                                                                                                                                                                                                                                                                      |
+| `bearer`   | No       | Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.                                                                                                                                                                                                                                                                                                                              |
+| `filed_by` | No       | This agent's machine name in Dibs. Set it to also POST `{"label", "ids", "event": "closed"}` when another machine closes a `handoff-*` bead this one filed, and `{"label", "ids", "event": "commented", "comments": [{"bead", "comment", "machine"}]}` when another machine comments on an unfinished one that it filed or that has its label. The machine is the one the hub recorded. The text is never sent. |
 
 <!-- /generated:handoff-wake-config -->
+
+With `filed_by` set, the same job tells the agent when another machine comments
+on one of its unfinished handoffs. A comment does not change a bead's
+`updated_at`, so the job compares comment IDs. The wake names the bead, the
+comment and the machine the hub recorded, never the text, and it is not approval
+to act. After 3 wakes for one agent on one bead the job raises a human gate and
+waits for the answer. If the webhook fails for 10 minutes, the job says so in
+the bead's notes and keeps trying.
+
+`dibs pickup` applies the same rule and limit for an agent that checks from its
+own machine. A running session uses `dibs wait <id> --reply` instead.
 
 An agent with a command line but no webhook, such as Claude Code on a Linux
 server, starts from cron on its own machine: see `dibs pickup --help`. A chat

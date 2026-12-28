@@ -91,7 +91,7 @@ global actor cpu-profile database db directory dolt-auto-commit global ignore-sc
 activity json
 groom offset apply
 pickup label
-wait any timeout every
+wait any reply timeout every
 gate/create authority question why option recommend you-do detail what when-where step done-when`,
   'Native edit shortcuts and bulk fields beyond the restricted MCP patch': `
 delete cascade dry-run force from-file if-revision

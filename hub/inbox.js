@@ -92,6 +92,8 @@ export async function resolveWithCore(
     if (dependency_type === 'blocks')
       waiting.push(await show(encodeURIComponent(bead)));
   const result = { queued: 0, closed: 0, external: 0 };
+  // Whoever raised the gate is watching it and carries on by itself.
+  const watched = gate.metadata?.inbox_follow_up === 'external';
   for (const { id: bead, metadata, created_by } of waiting) {
     const path = encodeURIComponent(bead);
     // Its own job acts on the answer, such as a release train.
@@ -112,7 +114,7 @@ export async function resolveWithCore(
         patch: {
           // The answer settles the question, not the diff: a bot's own task
           // still opens a PR that waits for the owner.
-          ...(external
+          ...(external || watched
             ? {}
             : {
                 add_labels: needsReview(policy, created_by?.split('/')[0])
@@ -122,7 +124,7 @@ export async function resolveWithCore(
           append_notes: `Inbox ${id}: ${answer}`
         }
       });
-      if (external) result.external++;
+      if (external || watched) result.external++;
       else result.queued++;
     }
   }

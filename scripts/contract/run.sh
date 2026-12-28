@@ -181,6 +181,65 @@ check 'a second death is freed too' pickup
 check 'but waits before a third start' test "$(wc -l < "$work/dying-agent.runs")" -eq 2
 check 'close the freed task' bd close "$dead" --reason 'contract test'
 
+# A comment leaves updated_at alone, so each wake path must find it by id (hub-19wc.27).
+# "ct" is the only enrolled machine here, so the other one writes through core.
+says() { # says <author> <bead> <text>
+  curl -fsS -o /dev/null -H "Authorization: Bearer $core_token" -H "Bd-Project-Id: $project" \
+    -H 'Content-Type: application/json' -d "$(jq -n --arg author "$1" --arg text "$3" '{author: $author, text: $text}')" \
+    "http://127.0.0.1:$core_port/v0/beads/issues/$2/comments"
+}
+talk=$(bd create 'conversation' -d probe --acceptance 'closed by the test' -l ops,repo:contract,handoff-contract --json | jq -r .id)
+bd update "$talk" --claim > /dev/null
+printf '#!/usr/bin/env bash\ncat >> "%s/heard"\n' "$work" > "$work/listener"
+chmod +x "$work/listener"
+hear() { "$work/client/bdh" pickup --label handoff-contract -- "$work/listener"; }
+heard() { grep -c "^$talk reply: comment .* from machine other$" "$work/heard" 2>/dev/null || true; }
+hook() { node "$here/reply-hook.js" "$work/config" "http://127.0.0.1:$core_port" >> "$work/hooked"; }
+check 'nobody is woken before a comment' hear
+hook
+for n in 1 2 3; do
+  bd comments add "$talk" "mine $n" > /dev/null
+  sleep 1
+  says other/claude/abc "$talk" "SECRET $n"
+  check "both comments fall between checks, wake $n" hear
+  hook
+  check "pickup woke for reply $n" test "$(heard)" = "$n"
+  check "webhook woke for reply $n" test "$(grep -c commented "$work/hooked")" = "$n"
+  sleep 1
+done
+hear
+bd comments add "$talk" 'only mine' > /dev/null
+hear
+hook
+check 'its own comment and a second look wake nobody' test "$(heard) $(grep -c commented "$work/hooked")" = '3 3'
+check 'no wake carries comment text' bash -c '! grep -q SECRET "$1" "$2"' _ "$work/heard" "$work/hooked"
+sleep 1
+says other/claude/abc "$talk" 'one too many'
+hear
+hook
+check 'the fourth asks the owner instead' test "$(heard) $(grep -c commented "$work/hooked")" = '3 3'
+check 'both paths share one question' jq -e \
+  '.[0] | [.dependencies[] | select(.await_type == "human")] | length == 1' <<< "$(bd show "$talk" --json)"
+limit=$(bd show "$talk" --json | jq -r '.[0].dependencies[] | select(.await_type == "human") | .id')
+check 'the answer goes back to the agents, not a worker' jq -e '.[0].metadata.inbox_follow_up == "external"' \
+  <<< "$(bd show "$limit" --json)"
+bd close "$limit" --reason 'keep going' > /dev/null
+hear
+hook
+check 'after the answer the waiting comment is delivered' test "$(heard) $(grep -c commented "$work/hooked")" = '4 4'
+reply_wait() { bdh_session waiter wait "$talk" --reply --every 1s --timeout "$1"; }
+refused 'an old comment is not news to a session' 'timeout: still open' reply_wait 2s
+(sleep 2; says other/claude/abc "$talk" 'SECRET news') &
+check 'a session wakes on the next comment' grep -q "^$talk reply: comment .* from machine other$" <<< "$(reply_wait 20s)"
+# The webhook path raises the question itself when it is first to the limit.
+solo=$(bd create 'webhook only' -d probe --acceptance 'closed by the test' -l ops,repo:contract,handoff-contract --json | jq -r .id)
+for n in 1 2 3 4; do says other/claude/abc "$solo" "news $n"; hook; done
+check 'the webhook path raises a gate the owner page can read' jq -e \
+  '.[0].dependencies[] | select(.await_type == "human") | .description | split("Reason: ")[1] | fromjson | .kind == "decision"' \
+  <<< "$(bd show "$solo" --json)"
+bd close "$(bd show "$solo" --json | jq -r '.[0].dependencies[] | select(.await_type == "human") | .id')" --reason 'contract test' > /dev/null
+check 'close the conversations' bd close "$talk" "$solo" --reason 'contract test'
+
 # Exercise the real session wrapper. Core may reuse started_at on reacquisition.
 (
   git init -q "$work/contract"
