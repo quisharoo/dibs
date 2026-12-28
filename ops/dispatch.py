@@ -2,6 +2,7 @@
 """Pro dispatch supervisor. Undelivered stuck reports survive locally until recorded on the bead."""
 
 import argparse
+import collections
 import concurrent.futures
 import contextlib
 import datetime
@@ -541,6 +542,42 @@ def kill_worker(pgid):
 RUNNING = {"lock": threading.Lock(), "count": 0}
 
 
+SIMULATOR_LOG_SECONDS = 20
+
+
+def log_digest(text):
+    """The busiest processes in a compact `log show`, each with the message it repeats most."""
+    seen = {}
+    for line in text.splitlines():
+        if match := re.match(r"\S+ \S+ +\S+ +(.+?)\[\d+:[0-9a-f]+\] (.*)", line):
+            seen.setdefault(match[1], collections.Counter())[re.sub(r"0x[0-9a-f]+|\d+", "N", match[2])[:160]] += 1
+    lines = [(sum(messages.values()), process, *messages.most_common(1)[0]) for process, messages in seen.items()]
+    return sum(line[0] for line in lines), [f"{total} {process}, {count} of them: {message}"
+                                            for total, process, message, count in sorted(lines, reverse=True)[:5]]
+
+
+def report_simulators():
+    """Record what the worker account's booted simulators are logging.
+
+    Its simulators used several times the CPU of the operator's, booted and idle
+    (hub-n9hqw), and only that account can read their logs. A daemon that spins
+    logs as it does, so the busiest loggers name it. The listing is that
+    account's output, so a name that is not a simulator's is never run."""
+    def simctl(*args):
+        return subprocess.run(as_worker_user(["/usr/bin/xcrun", "simctl", *args], {}), timeout=30,
+                              capture_output=True, text=True, check=True).stdout
+
+    with contextlib.suppress(subprocess.SubprocessError, OSError, ValueError, AttributeError, TypeError):
+        booted = [device.get("udid") for group in json.loads(simctl("list", "devices", "booted", "-j"))["devices"].values()
+                  for device in group]
+        for udid in [u for u in booted if re.fullmatch("[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", str(u))][:3]:
+            total, lines = log_digest(simctl("spawn", udid, "log", "show", "--last", f"{SIMULATOR_LOG_SECONDS}s",
+                                             "--style", "compact"))
+            with (LOG / "simulators.log").open("a") as log:
+                stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                print(f"{stamp} {udid} {total} log lines in {SIMULATOR_LOG_SECONDS}s", *lines, sep="\n  ", file=log)
+
+
 def stop_simulators():
     """Shut down every simulator the worker account has booted.
 
@@ -550,6 +587,7 @@ def stop_simulators():
     simulator has no owner. The operator's own simulators serve its sessions and
     CI too, so they are left alone."""
     if WORKER_USER:
+        report_simulators()
         with contextlib.suppress(subprocess.SubprocessError, OSError):
             subprocess.run(as_worker_user(["/usr/bin/xcrun", "simctl", "shutdown", "all"], {}),
                            timeout=120, capture_output=True, check=False)
