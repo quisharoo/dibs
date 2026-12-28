@@ -235,9 +235,9 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   as `<bead>.patch` beside the local logs and named in the notes. The next run
   starts clean. Nothing needs inspecting before a retry; to reuse the work, run
   `git apply` on the patch.
-- Work from a `sentry` or `betterstack` bead opens a draft PR: outsiders can
-  write that text (a Sentry event needs only the app's public DSN), so it never
-  merges itself. So does work queued by a machine in
+- Work from a `sentry`, `betterstack` or `user-feedback` bead opens a draft PR:
+  outsiders can write that text (a Sentry event needs only the app's public
+  DSN), so it never merges itself. So does work queued by a machine in
   [`dispatch_review_actors`](#who-may-dispatch). Dispatch checks the source
   label, the `external-input` label and the external reference. Before pushing a
   repair to a ready PR, dispatch returns it to draft and confirms the same head

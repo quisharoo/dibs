@@ -1019,6 +1019,13 @@ webhooks; the timer alone still lands everything.
 
 ## When ops-sync itself fails
 
+To file in-app feedback as triage beads, set `app_feedback` in
+`~/.config/beads-hub/ops.json` to
+`{"url": "https://app.example/ops/feedback", "token_file": "~/.config/beads-hub/app-feedback.token"}`.
+The hub reads the list with that key, so the app needs no access to the hub.
+Each report gets `user-feedback` and `external-input` labels and no dispatch
+label.
+
 Set `heartbeat_url` in `~/.config/beads-hub/ops.json` to a Better Stack
 heartbeat URL (period 10 minutes, grace 20). Only an applied run with no errors
 pings it. Sentry not answering (a timeout, connection failure or 5xx) is not an
