@@ -1399,6 +1399,7 @@ class WorkerUser(unittest.TestCase):
         ):
             self.enterContext(patch.object(d, "lend_checkout"))
             self.enterContext(patch.object(d, "reclaim_checkout"))
+            self.enterContext(patch.object(d, "account_login", return_value=set()))
             root = Path(tmp) / "repo"
             root.mkdir()
             (root / d.SCRATCH).mkdir()
@@ -1443,6 +1444,23 @@ os.execv(command[0], command)
         self.enterContext(patch.dict(os.environ, PATH=path))
         self.enterContext(patch.object(d, "WORKER_USER", USER))
         return tmp, {"PATH": path}
+
+    def test_its_login_is_read_as_that_account_and_a_failed_read_is_not_a_missing_login(self):
+        tmp, _ = self.worker_account()
+        self.enterContext(patch.object(d, "WORKER_USER", dict(USER, home=str(tmp))))
+        self.assertEqual(d.account_login(), set())
+        login = tmp / ".codex/auth.json"
+        login.parent.mkdir()
+        token = "test-login-" + "a1" * 12
+        login.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"access_token": token}}))
+        self.assertEqual(d.account_login(), {token})
+        with patch.object(d.subprocess, "run", wraps=subprocess.run) as run:
+            d.account_login()
+        self.assertEqual(run.call_args.args[0][:6], ["sudo", "-n", "-u", "_dibsworker", "/usr/bin/env", "-i"])
+        login.unlink()
+        login.symlink_to(tmp / "gone")
+        with self.assertRaises(subprocess.CalledProcessError):
+            d.account_login()
 
     def run_job(self, tmp, env, script, name="a"):
         """One dispatched job whose worker boots a simulator before running script."""

@@ -485,12 +485,27 @@ def strings(value):
             yield from strings(item)
 
 
-def login_values(codex_home):
+def login_values(text):
+    return {value for value in strings(json.loads(text)) if len(value) >= LOGIN_VALUE_MIN}
+
+
+def container_login(codex_home):
     path = codex_home / "auth.json"
     # The worker can write its copy. Never follow a link from there to an operator file.
     if path.is_symlink() or not path.is_file():
         raise Refusal("Worker login missing after its run")
-    return {text for text in strings(json.loads(path.read_text())) if len(text) >= LOGIN_VALUE_MIN}
+    return login_values(path.read_text())
+
+
+def account_login():
+    """The worker account's own Codex login, read as that account because the
+    operator cannot. Empty when there is none: its worker may not be Codex."""
+    path = WORKER_USER["home"] + "/.codex/auth.json"
+    # Only a missing file may print nothing and succeed. A failed read must fail the run.
+    script = 'if [ -e "$1" ] || [ -L "$1" ]; then exec /bin/cat "$1"; fi'
+    text = subprocess.run(as_worker_user(["/bin/sh", "-c", script, "sh", path], {}),
+                          stdout=subprocess.PIPE, text=True, timeout=30, check=True).stdout
+    return login_values(text) if text else set()
 
 
 def refuse_login(values, texts, where):
@@ -498,6 +513,13 @@ def refuse_login(values, texts, where):
     it wrote may carry that login out. Catches a value as written, not an encoded one."""
     if any(value in text for text in texts for value in values):
         raise Refusal(f"Worker login found in its {where}")
+
+
+def checked_report(row, report, login):
+    # Before anything reads it: the report also reaches bead notes, comments and a saved stuck note.
+    refuse_login(login, strings(report), "report")
+    row["login"] = login  # publish() checks the change itself.
+    return report
 
 
 def sweep_worker(pgid):
@@ -690,6 +712,7 @@ def work(row, repo, root, sha):
             return container_work(row, repo, root, sha, env, log)
         args, writes_report = worker_command(root, output, HOST_WORKER if host else None)
         args = as_worker_user(args, env)
+        login = account_login() if WORKER_USER else set()
         with contextlib.ExitStack() as stack:
             stdout = log if writes_report else stack.enter_context(output.open("x"))
             if WORKER_USER:
@@ -699,10 +722,17 @@ def work(row, repo, root, sha):
         # The operator can read files the worker cannot, so never follow its link to one.
         if WORKER_USER and ((root / SCRATCH).is_symlink() or output.is_symlink() or not output.is_file()):
             raise Refusal("Unexpected worker report")
-        if not writes_report:
+        if login:
+            after = account_login()  # Codex may have refreshed its tokens.
+            if not after:
+                raise Refusal("Worker login missing after its run")
+            login |= after
+        if writes_report:
+            report = json.loads(output.read_text())
+        else:
             print(output.read_text(), file=log, flush=True)
-            return parse_report(output.read_text())
-        return json.loads(output.read_text())
+            report = parse_report(output.read_text())
+        return checked_report(row, report, login)
 
 
 def container_work(row, repo, root, sha, env, log):
@@ -715,18 +745,14 @@ def container_work(row, repo, root, sha, env, log):
     try:
         prepare_gitdir(root, sha, side / "git")
         prepare_codex_home(side / "codex")
-        login = login_values(side / "codex")
+        login = container_login(side / "codex")
         args = worker_container_args(root, row["id"], side / "git", side / "codex", container_codex_args())
         # The docker client needs the operator's PATH and HOME to find its socket; the worker gets neither.
         run_worker(args, env, log, log, root, brief(row, repo, sha))
-        login |= login_values(side / "codex")  # Codex may have refreshed its tokens.
+        login |= container_login(side / "codex")  # Codex may have refreshed its tokens.
     finally:
         shutil.rmtree(side, ignore_errors=True)
-    found = json.loads(report.read_text())
-    # Before anything reads it: the report also reaches bead notes, comments and a saved stuck note.
-    refuse_login(login, strings(found), "report")
-    row["login"] = login  # publish() checks the change itself.
-    return found
+    return checked_report(row, json.loads(report.read_text()), login)
 
 
 def run_worker(args, env, stdout, log, root, text):
