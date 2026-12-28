@@ -778,7 +778,7 @@ export function enrollment(
           code: e.digest.slice(0, 12)
         })),
     (id) => !pending.get(id)?.busy && pending.delete(id),
-    () => openHumanGates(directory),
+    (options) => openHumanGates(directory, options),
     async () => clientsBehind(directory, await clientRelease()),
     () => heldClaims(directory, project),
     (choice) => releaseClaim(directory, project, choice),

@@ -46,6 +46,9 @@ what counts as the public interface.
 
 ### Changed
 
+- **Inbox** shows which requests need attention now and what work they block.
+  **Up next** and **Can wait** link to the remaining requests. Ranking uses
+  priority and due dates from the blocked work (hub-vypey).
 - The owner bookmark `/admin` now opens **Inbox**. Select a choice, then press
   **Send answer** to confirm. **Manage** (`/admin?view=manage`) holds setup,
   access, claims, machines, spaces and sessions (hub-c3d6z).

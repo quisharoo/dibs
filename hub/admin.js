@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { withGateLock } from './gates.js';
+import { prioritise, withGateLock } from './gates.js';
 import { parseGate } from './human-gate.js';
 import { answerOf, askOf, resolveWithCore, signed } from './inbox.js';
 import { count, html, layout, managePath, when } from './page.js';
@@ -71,7 +71,7 @@ const registry = z.record(
     grants: z.record(z.string(), z.array(z.string())).optional()
   })
 );
-/** @typedef {{id:string,description?:string}} OpenGate */
+/** @import {OpenGate, Request as InboxRequest} from './gates.js' */
 
 /** @param {OpenGate} gate */
 function gateVersion(gate) {
@@ -94,10 +94,10 @@ const linked = (line) =>
     .join('');
 
 /**
- * @param {OpenGate} gate
- * @param {number} index
+ * @param {InboxRequest} request
+ * @param {boolean} open
  */
-function gateRow(gate, index) {
+function gateRow({ gate, group, reason, title: work }, open) {
   const ask = parseGate(gate.description).data;
   const title =
     ask?.kind === 'decision'
@@ -129,7 +129,13 @@ function gateRow(gate, index) {
       ? 'Mark done tells your agent to verify the result.'
       : 'Your answer is final. An agent or workflow can act on it.';
   const actions = `<p class="note">${effect}</p><form method="post" class="choices">${fields}${choices}</form><details class="reply"><summary><span class="open-reply">${custom}</span><span class="close-reply">${ask?.kind === 'task' ? 'Back to Mark done' : 'Back to the choices'}</span></summary><form method="post">${fields}<label class="field">${ask?.kind === 'task' ? 'Comment' : 'Your answer'}<textarea rows="3" class="block" name="comment" required maxlength="2000"></textarea></label><button class="block" name="pick" value="comment">${ask?.kind === 'task' ? 'Mark done with comment' : 'Send written answer'}</button></form></details>`;
-  return `<li id="${html(gate.id)}"><details class="row request"${index === 0 ? ' open' : ''}><summary><span class="s">${ask?.kind === 'task' ? 'Task' : 'Decision'}</span><span class="t">${html(title)}</span><span class="n" aria-hidden="true"></span></summary><div class="body">${context}${more}${actions}</div></details></li>`;
+  const kind = ask?.kind === 'task' ? 'Task' : 'Decision';
+  const label = reason ? `${kind} · ${html(reason)}` : kind;
+  const impact =
+    group === 'now' && work && work !== title
+      ? `<span class="impact">Blocked work · ${html(work)}</span>`
+      : '';
+  return `<li id="${html(gate.id)}"><details class="row request"${open ? ' open' : ''}><summary><span class="s">${label}</span><span class="t">${html(title)}</span>${impact}<span class="n" aria-hidden="true"></span></summary><div class="body">${context}${more}${actions}</div></details></li>`;
 }
 
 /** @param {string[]} lines */
@@ -175,13 +181,35 @@ function ownerInbox({
   const total =
     pending.length + (questions?.length ?? 0) + (reminders?.length ?? 0);
   const complete = questions && reminders;
-  const heading = !complete
-    ? 'Inbox'
-    : total
-      ? `${total} waiting for you`
-      : 'All caught up';
+  const { now, unknown, next, later } = prioritise(questions ?? []);
+  const immediate = pending.length + (reminders?.length ?? 0) + now.length;
+  let heading = 'Inbox';
+  if (complete) {
+    if (!total) heading = 'All caught up';
+    else if (member || (!immediate && unknown.length))
+      heading = `${total} waiting for you`;
+    else if (!immediate) heading = 'Nothing urgent';
+    else
+      heading =
+        immediate === 1 ? '1 needs you now' : `${immediate} need you now`;
+  }
+  const following = [
+    { id: 'unranked', name: 'Priority unknown', rows: unknown },
+    { id: 'next', name: 'Up next', rows: next },
+    { id: 'later', name: 'Can wait', rows: later }
+  ].filter((section) => section.rows.length);
+  const links = (immediate || following.length > 1 ? following : [])
+    .map(
+      ({ id, name, rows }) =>
+        `<a href="#${id}">${rows.length} ${id === 'unranked' ? 'unranked' : name.toLowerCase()}</a>`
+    )
+    .join('');
+  /** @param {InboxRequest[]} rows */
+  const list = (rows) =>
+    `<ul class="requests">${rows.map((row) => gateRow(row, total === 1 || (row.group === 'now' && immediate === 1))).join('')}</ul>`;
   const sections = [
     `<div class="heading"><h1>${heading}</h1><a class="back" href="/admin">Refresh</a></div>`,
+    links ? `<nav class="jump" aria-label="Other requests">${links}</nav>` : '',
     person ? `<p class="note">Signed in as ${html(person)}</p>` : '',
     receipt ? `<p class="receipt" role="status">${html(receipt)}</p>` : '',
     !questions
@@ -193,19 +221,21 @@ function ownerInbox({
     !total && complete
       ? `<p class="lede">${member ? 'No connection requests to review.' : 'Nothing waiting for your answer.'}</p>`
       : '',
-    update,
     pending.length
-      ? `<details class="row attention"${questions?.length ? '' : ' open'}><summary><span class="t">${count(pending.length, 'connection request')}</span><span class="n" aria-hidden="true"></span></summary>${connections(pending)}</details>`
+      ? `<details class="row attention"${immediate === pending.length ? ' open' : ''}><summary><span class="t">${count(pending.length, 'connection request')}</span><span class="s">Review before expiry</span><span class="n" aria-hidden="true"></span></summary>${connections(pending)}</details>`
       : '',
     reminders?.length
-      ? `<details class="row attention"${questions?.length ? '' : ' open'}><summary><span class="t">${count(reminders.length, 'reminder')}</span><span class="n" aria-hidden="true"></span></summary><ul class="rows">${reminders.map((r) => `<li>${html(r)}</li>`).join('')}</ul></details>`
+      ? `<details class="row attention"${immediate === reminders.length ? ' open' : ''}><summary><span class="t">${count(reminders.length, 'reminder')} due</span><span class="n" aria-hidden="true"></span></summary><ul class="rows">${reminders.map((r) => `<li>${html(r)}</li>`).join('')}</ul></details>`
       : '',
-    questions?.length
-      ? `<h2 class="sr">Needs your answer</h2><ul class="requests">${questions.map(gateRow).join('')}</ul>`
-      : '',
+    now.length ? `<h2 class="sr">Needs your answer now</h2>${list(now)}` : '',
+    ...following.map(
+      ({ id, name, rows }, index) =>
+        `<section class="queue" id="${id}" aria-labelledby="${id}-heading"><div class="group"><h2 id="${id}-heading">${name} · ${rows.length}</h2>${immediate || index ? '<a href="#">Back to top</a>' : ''}</div>${list(rows)}</section>`
+    ),
     approved.length
       ? `<h2>Approved · waiting for the device</h2>${connections(approved)}`
-      : ''
+      : '',
+    update
   ];
   return layout({
     title: 'Inbox',
@@ -225,7 +255,7 @@ export const isManage = (req) => req.query?.view === 'manage';
  * @param {()=>Connection[]} pending
  * @param {()=>ReturnType<typeof import('./claims.js').workUpdate>} [work]
  * @param {(id:string)=>boolean} deny
- * @param {()=>Promise<OpenGate[]>} gates - Open human gates.
+ * @param {(options?:{priorities?:boolean})=>Promise<OpenGate[]>} gates - Open human gates.
  * @param {()=>Promise<{actor:string,seen?:string}[]>} [behind] - Machines on another client.
  * @param {()=>Promise<import('./claims.js').Claim[]>} [claimed] - Held claims, stalest first.
  * @param {(choice:{id:string,holder:string,updated:string,reason?:string})=>Promise<'released'|'moved'|'missing'>} [release]
@@ -409,7 +439,7 @@ export function administration(
           })
         );
       const [questions, reminders, update] = await Promise.all([
-        gates().catch(() => null),
+        gates({ priorities: true }).catch(() => null),
         inbox().catch(() => null),
         work
           ? work()

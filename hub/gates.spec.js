@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { administration } from './admin.js';
-import { withGateLock } from './gates.js';
+import { openHumanGates, prioritise, withGateLock } from './gates.js';
 import { EXAMPLES } from './human-gate.js';
 import { resolveWithCore } from './inbox.js';
 
@@ -50,7 +50,8 @@ test('the admin page shows what is waiting on the owner, escaped', async () => {
   const shown = await page(async () => [
     { id: 'hub-a', description: 'Reason: decision: <b>?' }
   ]);
-  assert.match(shown, /Needs your answer.*hub-a.*decision: &lt;b&gt;\?/s);
+  assert.match(shown, /Priority unknown.*hub-a.*decision: &lt;b&gt;\?/s);
+  assert.doesNotMatch(shown, /Nothing urgent|Can wait/);
   assert.match(await page(async () => []), /Nothing waiting/);
   // The owner reads evidence on a phone, so its links open.
   const linked = await page(async () => [
@@ -221,13 +222,21 @@ test('owner page validates the live gate and applies each answer once', async (t
   );
 });
 
-test('inbox opens only the first question and distinguishes unreadable from empty', async () => {
+test('inbox opens a sole urgent question and distinguishes unreadable from empty', async () => {
   const questions = EXAMPLES.map((ask, index) => ({
     id: 'hub-' + index,
+    work: [
+      {
+        priority: index ? 3 : 1,
+        title: 'Print tickets',
+        blocked_by: ['hub-' + index]
+      }
+    ],
     description: JSON.stringify(ask)
   }));
   const shown = await page(async () => questions);
-  assert.match(shown, /2 waiting for you/);
+  assert.match(shown, /1 needs you now/);
+  assert.match(shown, /href="#later">1 can wait/);
   assert.match(shown, /<li id="hub-0"><details class="row request" open>/);
   assert.match(shown, /<li id="hub-1"><details class="row request">/);
   assert.doesNotMatch(
@@ -278,7 +287,8 @@ test('inbox and management load independently and count only pending connections
   );
   const body = await render(admin);
   assert.equal(adminReads, 0);
-  assert.match(body, /2 waiting for you/);
+  assert.match(body, /2 need you now/);
+  assert.match(body, /1 reminder due/);
   assert.match(body, /1 connection request/);
   assert.match(body, /&lt;coffee&gt;/);
   assert.match(body, /1 in progress · 3 closed in 24h/);
@@ -292,5 +302,131 @@ test('inbox and management load independently and count only pending connections
   unavailable = true;
   const partial = await render(admin);
   assert.match(partial, /Reminders unavailable/);
-  assert.doesNotMatch(partial, /waiting for you|caught up/);
+  assert.doesNotMatch(
+    partial,
+    /waiting for you|caught up|need you now|Nothing urgent/
+  );
+});
+
+test('Protect human attention: rank the actual blocked work, not the default gate priority', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'gate-inbox-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'gateway-token'), 'fixture');
+  const items = ['low', 'ordinary', 'urgent', 'both', 'unlinked'].map((id) => ({
+    id,
+    priority: 2,
+    status: 'open',
+    await_type: 'human',
+    description: JSON.stringify(EXAMPLES[0])
+  }));
+  const blocked = [
+    { title: 'Later', priority: 3, blocked_by: ['both', 'low'] },
+    { title: 'Routine', priority: 2, blocked_by: ['ordinary'] },
+    { title: 'Restore <service>', priority: 1, blocked_by: ['urgent', 'both'] },
+    { title: 'Unrelated', priority: 0, blocked_by: ['elsewhere'] }
+  ];
+  let partial = false;
+  /** @type {string[]} */
+  const calls = [];
+  /** @type {typeof fetch} */
+  const send = async (url, init) => {
+    assert.equal(init?.method ?? 'GET', 'GET');
+    assert.equal(init?.redirect, 'error');
+    const { pathname } = new URL(String(url));
+    calls.push(pathname);
+    return Response.json(
+      pathname === '/v0/beads/blocked'
+        ? { items: blocked, has_more: partial }
+        : { items, has_more: false }
+    );
+  };
+  /** @type {Parameters<typeof administration>[4]} */
+  const load = (opts) => openHumanGates(directory, { ...opts, send });
+  const body = await page(load);
+  assert.deepEqual(calls, ['/v0/beads/issues', '/v0/beads/blocked']);
+  assert.match(body, /2 need you now/);
+  assert.match(
+    body,
+    /id="urgent".*High priority.*Blocked work · Restore &lt;service&gt;.*id="both".*Priority unknown.*id="unlinked".*Up next.*id="ordinary".*Can wait.*id="low"/s
+  );
+  assert.doesNotMatch(body, /Unrelated|class="row request" open| checked/);
+  assert.equal(body.split('class="row request"').length - 1, items.length);
+  assert.match(body, /href="#next">1 up next/);
+  assert.match(body, /href="#later">1 can wait/);
+  partial = true;
+  const fallback = await page(load);
+  assert.match(fallback, /Priority unknown · 5/);
+  assert.doesNotMatch(fallback, /Nothing urgent|Can wait|High priority/);
+  assert.equal(fallback.split('class="row request"').length - 1, items.length);
+  calls.length = 0;
+  assert.equal((await load()).length, items.length);
+  assert.deepEqual(
+    calls,
+    ['/v0/beads/issues'],
+    'the answer path needs no priority read'
+  );
+});
+
+test('Calendar deadlines promote work without changing a question or assuming age means urgency', async () => {
+  const now = Date.parse('2026-12-31T21:15:00Z');
+  /**
+   * @param {string} id
+   * @param {number} priority
+   * @param {string} [due_at]
+   */
+  const gate = (id, priority, due_at) => ({
+    id,
+    priority: 2,
+    work: [{ title: id, priority, due_at, blocked_by: [id] }]
+  });
+  const rows = [
+    gate('backlog', 4),
+    gate('high', 1),
+    gate('critical', 0),
+    gate('today', 3, '2026-12-31T00:00:00Z'),
+    gate('overdue', 3, '2026-12-30T23:59:59Z'),
+    gate('tomorrow', 3, '2027-01-02T00:15:00+01:00'),
+    gate('week', 4, '2027-01-07T23:00:00Z'),
+    gate('future', 3, '2027-01-08T00:00:00Z'),
+    gate('ordinary', 2),
+    { ...gate('escalated', 4), priority: 1 },
+    { ...gate('deadline', 4), due_at: '2027-01-01T10:00:00Z' }
+  ];
+  const { now: urgent, next, later } = prioritise(rows, now);
+  assert.deepEqual(
+    urgent.map((r) => r.gate.id),
+    [
+      'critical',
+      'overdue',
+      'today',
+      'deadline',
+      'tomorrow',
+      'high',
+      'escalated'
+    ]
+  );
+  assert.deepEqual(
+    urgent.map((r) => r.reason),
+    [
+      'Critical',
+      'Overdue · 30 Dec',
+      'Due today',
+      'Due tomorrow',
+      'Due tomorrow',
+      'High priority',
+      'High priority'
+    ]
+  );
+  assert.deepEqual(
+    next.map((r) => r.gate.id),
+    ['week', 'ordinary']
+  );
+  assert.deepEqual(
+    later.map((r) => r.gate.id),
+    ['future', 'backlog']
+  );
+  assert.equal(later[0].reason, 'Due 8 Jan');
+  const calm = await page(async () => [gate('routine', 2), gate('polish', 3)]);
+  assert.match(calm, /Nothing urgent.*Up next.*routine.*Can wait.*polish/s);
+  assert.doesNotMatch(calm, /caught up/);
 });
