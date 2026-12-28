@@ -1343,6 +1343,7 @@ class HostWorker(unittest.TestCase):
 
 
 USER = dict(name="_dibsworker", home="/Users/_dibsworker", work_root="/Users/Shared/dibs-dispatch")
+SIMULATOR = "40C07287-4244-4081-89CA-4A689F9C9A37"
 
 
 class WorkerUser(unittest.TestCase):
@@ -1415,7 +1416,7 @@ class WorkerUser(unittest.TestCase):
         fake = tmp / "bin" / "sudo"
         fake.parent.mkdir()
         fake.write_text(f"""#!{sys.executable}
-import os, sys
+import json, os, sys
 from pathlib import Path
 state = Path({str(tmp)!r})
 command = sys.argv[sys.argv.index("/usr/bin/env") + 1:]
@@ -1433,6 +1434,13 @@ if command[0] == "/bin/kill":
 if command[:2] == ["/usr/bin/xcrun", "simctl"]:
     with (state / "simctl").open("a") as calls:
         print(*command[2:], "with", *sorted(p.name for p in state.glob("worker-*") if alive(p)), file=calls)
+    log = state / "simulator-log"
+    if command[2:] == ["list", "devices", "booted", "-j"]:
+        booted = (state / "booted").exists() and log.exists()
+        listing = json.dumps({{"devices": {{"iOS": [{{"udid": {SIMULATOR!r}, "state": "Booted"}}] if booted else []}}}})
+        print((state / "listing").read_text() if (state / "listing").exists() else listing)
+    if command[2:5] == ["spawn", {SIMULATOR!r}, "log"]:
+        sys.stdout.write(log.read_text())
     if command[2:] == ["shutdown", "all"]:
         (state / "booted").unlink(missing_ok=True)
     sys.exit(0)
@@ -1442,6 +1450,7 @@ os.execv(command[0], command)
         path = str(fake.parent) + os.pathsep + os.environ["PATH"]
         self.enterContext(patch.dict(os.environ, PATH=path))
         self.enterContext(patch.object(d, "WORKER_USER", USER))
+        self.enterContext(patch.object(d, "LOG", tmp))
         return tmp, {"PATH": path}
 
     def run_job(self, tmp, env, script, name="a"):
@@ -1470,7 +1479,7 @@ os.execv(command[0], command)
                                  "Leave the machine as you found it: run_worker must shut the worker "
                                  "account's simulators down on every exit path (running_worker)")
                 # Only after the worker is gone, or it could boot another.
-                self.assertEqual(self.simctl(tmp), ["shutdown all with"])
+                self.assertEqual(self.simctl(tmp), ["list devices booted -j with", "shutdown all with"])
 
     def test_a_job_keeps_its_simulator_while_another_worker_ends(self):
         tmp, env = self.worker_account()
@@ -1485,8 +1494,42 @@ os.execv(command[0], command)
         finally:
             (tmp / "go").touch()
             long.join()
-        self.assertEqual(self.simctl(tmp), ["shutdown all with"])
+        self.assertEqual(self.simctl(tmp), ["list devices booted -j with", "shutdown all with"])
         self.assertFalse((tmp / "booted").exists())
+
+    def test_a_job_end_records_what_the_worker_accounts_simulator_was_logging(self):
+        # hub-n9hqw: the worker account's simulators used several times the CPU of
+        # the operator's, and only that account can read their logs.
+        tmp, env = self.worker_account()
+        spin = "2026-12-28 19:36:0{} Df apsd[23:1a{}] [com.apple.apsd:courier] Connect failed, retry {} in 0x1f\n"
+        (tmp / "simulator-log").write_text(
+            "Timestamp               Ty Process[PID:TID]\n"
+            + "".join(spin.format(i, i, i) for i in range(7))
+            + "2026-12-28 19:36:02.000 E  Some App[41:2b] launched\n"
+            + "2026-12-28 19:36:03.000 Df locationd[30:1c] [com.apple.locationd:Core] fix 3\n" * 2)
+        self.run_job(tmp, env, "exit 0")
+        self.assertEqual(self.simctl(tmp), ["list devices booted -j with",
+                                            f"spawn {SIMULATOR} log show --last 20s --style compact with",
+                                            "shutdown all with"],
+                         "Read the simulator's log before the shutdown that ends it, and after the worker is gone")
+        report = (tmp / "simulators.log").read_text().splitlines()
+        self.assertRegex(report[0], rf"^\d{{4}}-\d\d-\d\dT\S+Z {SIMULATOR} 10 log lines in 20s$")
+        # The busiest logger first, with the message it repeats: that names a spinning daemon.
+        self.assertEqual(report[1:], ["  7 apsd, 7 of them: [com.apple.apsd:courier] Connect failed, retry N in N",
+                                      "  2 locationd, 2 of them: [com.apple.locationd:Core] fix N",
+                                      "  1 Some App, 1 of them: launched"])
+
+    def test_a_simulator_that_cannot_be_read_is_still_shut_down(self):
+        # The listing comes from the worker account, so it is data: a name that is
+        # not a simulator's never reaches a command, and nothing here stops the shutdown.
+        hostile = json.dumps({"devices": {"iOS": [{"udid": "--set=/tmp/elsewhere"}]}})
+        for listing in ("not JSON", "[]", hostile):
+            with self.subTest(listing=listing):
+                tmp, env = self.worker_account()
+                (tmp / "listing").write_text(listing)
+                self.run_job(tmp, env, "exit 0")
+                self.assertEqual(self.simctl(tmp), ["list devices booted -j with", "shutdown all with"])
+                self.assertFalse((tmp / "booted").exists())
 
     def test_the_operators_own_simulators_are_left_alone(self):
         tmp, env = self.worker_account()
