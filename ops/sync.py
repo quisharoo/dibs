@@ -67,7 +67,7 @@ def hub_repository(config):
 def configure(config):
     """Set the watched repos, projects and workflows from ops.json."""
     global HEARTBEAT_URL, APP_REPO, BETTERSTACK_REPOS, REPO, WORKFLOWS, WORKFLOW_MODES, PR_REPOS, AUTO_MERGE_AUTHOR, REVIEWED_REPOS, REVIEW_EXEMPT, SENTRY_ORG, SENTRY_PROJECT, SENTRY_SEARCHES
-    global HUB_REPOSITORY
+    global HUB_REPOSITORY, APP_FEEDBACK
     HUB_REPOSITORY = hub_repository(config)
     REPO = config["workflow_repo"]
     WORKFLOWS = tuple(config["workflows"])
@@ -88,6 +88,8 @@ def configure(config):
     # Project labels for the incidents ops-sync files (hub-wide policy.json projects).
     APP_REPO = REPO.rsplit("/", 1)[-1]
     BETTERSTACK_REPOS = config.get("betterstack_repos", {})
+    # Optional: {"url", "token_file"} of the app service's read-only feedback list.
+    APP_FEEDBACK = config.get("app_feedback")
     SENTRY_ORG = config["sentry"]["org"]
     SENTRY_PROJECT = config["sentry"]["project"]
     SENTRY_SEARCHES = tuple(config["sentry"]["searches"])
@@ -97,7 +99,7 @@ ITEM_ERRORS = "beads-hub:ops-sync:error:items"
 SENTRY_OUTAGE = "beads-hub:source:sentry"
 MONITORS = ("betterstack:", "vps-health:", "beads-hub:source:")
 AUTO_CLEAR = ("github:", "testflight:", "beads-hub:deploy-lag:")
-SOURCES = (ITEM_ERRORS, "sentry:", *MONITORS, *AUTO_CLEAR)
+SOURCES = (ITEM_ERRORS, "sentry:", "user-feedback:", *MONITORS, *AUTO_CLEAR)
 FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
 # A PR nobody has touched for this long is stuck, not still being worked on.
 PR_QUIET = timedelta(minutes=20)
@@ -295,6 +297,44 @@ def betterstack(existing):
         yield observation(ref, name, "recovered" if resolved else "active",
                           f"https://uptime.betterstack.com/incidents/{incident['id']}", details,
                           "Better Stack reports the incident resolved.", (incident["id"], details))
+
+
+FEEDBACK_KINDS = {"bug": ("bug report", "2"), "enhancement": ("suggestion", "3"), "research": ("research answer", "3")}
+
+
+def user_feedback(existing):
+    """One triage bead per in-app feedback report. The hub pulls, so the public app
+    service holds no way into it. Users write this text: it stays quoted, and the bead is
+    never queued for an agent here."""
+    if not APP_FEEDBACK:
+        return
+    token = Path(APP_FEEDBACK["token_file"]).expanduser().read_text().strip()
+    after = 0
+    while after is not None:
+        page, _ = request(APP_FEEDBACK["url"] + "?" + urlencode({"after": after}), token)
+        for report in page["feedback"]:
+            ident = report["id"]
+            if not re.fullmatch(r"fb_[0-9a-f-]{36}", ident):
+                raise ValueError("Invalid feedback id")
+            ref = f"user-feedback:{ident}"
+            if ref in existing:
+                continue
+            name, priority = FEEDBACK_KINDS.get(report["type"], ("report", "3"))
+            details = (f"Received {safe(report['createdAt'], 40)}. Follow-up "
+                       + ("allowed: contact details are in the app database under this record."
+                          if report.get("followUpAllowed") else "not allowed.")
+                       + quoted("an app user", limit=2000, message=report["message"])
+                       + quoted("the app", screen=report.get("source"), version=report.get("appVersion"),
+                                build=report.get("build"), ios=report.get("iosVersion"),
+                                device=report.get("deviceModel")))
+            yield observation(ref, f"User feedback: {name} {ident[3:11]}", "received",
+                              f"Feedback record {ident}", details,
+                              "the report is triaged: fixed, planned in a linked bead, or declined with a reason.",
+                              ident, priority=priority)
+        following = page.get("next")
+        if following is not None and following <= after:
+            raise RuntimeError("Feedback cursor did not advance")
+        after = following
 
 
 def workflow_file(workflow, modes):
@@ -1342,7 +1382,8 @@ def reconcile(item, existing, apply):
                 "--append-notes", note, *raise_to, *release, "--json")
     else:
         source = ref.split(":", 1)[0]
-        area = {"vps-health": "ops", "sentry": "app", "github": "ci", "testflight": "ci", "betterstack": "ops", "beads-hub": "ops"}[source]
+        area = {"vps-health": "ops", "sentry": "app", "github": "ci", "testflight": "ci", "betterstack": "ops", "beads-hub": "ops",
+                "user-feedback": "app"}[source]
         label = ("github-pr" if ":pr:" in ref else "github-actions") if source == "github" else source
         if ":unlanded:" in ref:
             # Not github-pr: dispatch repairs that label in the original PR, and this
@@ -1350,6 +1391,8 @@ def reconcile(item, existing, apply):
             label = "unlanded-commits"
         if source == "beads-hub":
             label = "beads-hub"
+        if source == "user-feedback":
+            label += ",external-input"
         if source in {"vps-health", "beads-hub"}:
             label += ",needs:host"
         label += f",repo:{project(ref)}"
@@ -1381,7 +1424,7 @@ def project(ref):
     if source == "betterstack":
         # Monitors cover several projects; ops.json says which, by monitor:<id> or heartbeat:<id>.
         return BETTERSTACK_REPOS.get(":".join(rest.split(":", 2)[:2]), APP_REPO)
-    return APP_REPO  # sentry and testflight watch the app
+    return APP_REPO  # sentry, testflight and user feedback cover the app
 
 
 def source_index(rows):
@@ -1665,6 +1708,7 @@ def main():
                               ("Hub deploy", lambda: hub_deploy_lag(existing, datetime.now(timezone.utc))),
                               ("Sentry", lambda: sentry_or_outage(existing, datetime.now(timezone.utc), args.apply, unread)),
                               ("Better Stack", lambda: betterstack(existing)),
+                              ("User feedback", lambda: user_feedback(existing)),
                               *ci_sources,
                               ("TestFlight", lambda: testflight(existing)),
                               *((f"{repo} PRs", lambda repo=repo: pulls(repo, existing))

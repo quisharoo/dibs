@@ -74,11 +74,12 @@ def board(*args):
 
 
 # Sources whose bead text outsiders can write: a Sentry event needs only the
-# app's public DSN, a Better Stack cause comes from a monitored endpoint. Work
+# app's public DSN, a Better Stack cause comes from a monitored endpoint, and app
+# users write their own feedback. Work
 # dispatched from them opens a draft PR, which ops-sync never arms for
 # auto-merge, so the owner reads the diff before it lands. The hub puts
 # EXTERNAL_LABEL on work from a machine in its policy's dispatch_review_actors.
-EXTERNAL_SOURCES = {"sentry", "betterstack"}
+EXTERNAL_SOURCES = {"sentry", "betterstack", "user-feedback"}
 # Marks the PR itself, so a later repair bead (a stuck-PR observation, with
 # no Sentry or Better Stack label of its own) still treats it as external.
 EXTERNAL_LABEL = "external-input"

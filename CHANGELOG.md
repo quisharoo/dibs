@@ -11,6 +11,11 @@ what counts as the public interface.
 
 ## Unreleased
 
+### Added
+
+- `ops.json` accepts `app_feedback`: ops-sync files each in-app feedback report
+  as a triage bead, read with a read-only key.
+
 ### Security
 
 - `"human_gate_close": "owner"` in `policy.json` leaves the owner page as the
