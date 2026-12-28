@@ -486,6 +486,40 @@ def kill_worker(pgid):
         os.killpg(pgid, signal.SIGKILL)
 
 
+# Workers running now, so the last one out can tell that none is left.
+RUNNING = {"lock": threading.Lock(), "count": 0}
+
+
+def stop_simulators():
+    """Shut down every simulator the worker account has booted.
+
+    CoreSimulator's launchd owns a booted simulator, not the worker's process
+    group, so killing the group left it running a UI test for a day (hub-4jfh6).
+    That account runs nothing but these workers, so with none left a booted
+    simulator has no owner. The operator's own simulators serve its sessions and
+    CI too, so they are left alone."""
+    if WORKER_USER:
+        with contextlib.suppress(subprocess.SubprocessError, OSError):
+            subprocess.run(as_worker_user(["/usr/bin/xcrun", "simctl", "shutdown", "all"], {}),
+                           timeout=120, capture_output=True, check=False)
+
+
+@contextlib.contextmanager
+def running_worker():
+    """Every way a worker ends, timeout and failure included, passes through here.
+    The lock is held across the shutdown, so the next worker cannot boot a
+    simulator only to lose it."""
+    with RUNNING["lock"]:
+        RUNNING["count"] += 1
+    try:
+        yield
+    finally:
+        with RUNNING["lock"]:
+            RUNNING["count"] -= 1
+            if not RUNNING["count"]:
+                stop_simulators()
+
+
 # Optional argv from dispatch.json "worker"; None runs Codex (worker_args).
 # "{root}" becomes the checkout and "{report}" the report file. Without
 # "{report}" the worker's stdout is the report. The brief arrives on stdin.
@@ -662,7 +696,7 @@ def container_work(row, repo, root, sha, env, log):
 
 
 def run_worker(args, env, stdout, log, root, text):
-    with subprocess.Popen(
+    with running_worker(), subprocess.Popen(
         args,
         env=env,
         stdin=subprocess.PIPE,
