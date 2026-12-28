@@ -20,6 +20,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import urllib.error
 import urllib.request
 import sys
 import tempfile
@@ -93,7 +94,8 @@ def configure(config):
 
 
 ITEM_ERRORS = "beads-hub:ops-sync:error:items"
-MONITORS = ("betterstack:", "vps-health:")
+SENTRY_OUTAGE = "beads-hub:source:sentry"
+MONITORS = ("betterstack:", "vps-health:", "beads-hub:source:")
 AUTO_CLEAR = ("github:", "testflight:", "beads-hub:deploy-lag:")
 SOURCES = (ITEM_ERRORS, "sentry:", *MONITORS, *AUTO_CLEAR)
 FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
@@ -197,6 +199,50 @@ def sentry(existing):
                           # P1 means users are hit now: a second user, or back after a fix.
                           # One user's error or hang is still work, just not urgent (P2).
                           priority="1" if active and spreading else "2")
+
+
+# Its modified time is when the current run of failed Sentry reads began.
+SENTRY_DOWN = Path(os.environ.get("OPS_SENTRY_DOWN") or HOME / ".local/state/beads-hub/sentry-unreachable")
+
+
+def unreachable(error):
+    """The service did not answer. A refused token or a bad request is ours to fix."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    return isinstance(error, (TimeoutError, ConnectionError, urllib.error.URLError))
+
+
+def sentry_or_outage(existing, now, apply, unread):
+    """Sentry's issues, or one bead once Sentry has been unreachable for an hour.
+
+    The heartbeat means this job is running, so Sentry being down must not
+    silence it. The source is added to unread instead: the pass saw no recovery."""
+    try:
+        records = list(sentry(existing))
+    except Exception as error:
+        if not unreachable(error):
+            raise
+        unread.append("Sentry")
+        print(f"Sentry unreachable: {type(error).__name__}: {error}", file=sys.stderr)
+        if not SENTRY_DOWN.exists():
+            if apply:
+                SENTRY_DOWN.parent.mkdir(parents=True, exist_ok=True)
+                SENTRY_DOWN.touch()
+                os.utime(SENTRY_DOWN, (now.timestamp(), now.timestamp()))
+            return
+        since = datetime.fromtimestamp(SENTRY_DOWN.stat().st_mtime, timezone.utc)
+        if now - since >= timedelta(hours=1):
+            yield observation(SENTRY_OUTAGE, "ops-sync cannot reach Sentry", "active", "https://status.sentry.io",
+                              f"Every read has failed since {since.isoformat(timespec='seconds')}. "
+                              "New Sentry issues are not reaching Dibs.",
+                              "ops-sync reads Sentry again.")
+        return
+    if apply:
+        SENTRY_DOWN.unlink(missing_ok=True)
+    if existing.get(SENTRY_OUTAGE, {}).get("status", "closed") != "closed":
+        yield observation(SENTRY_OUTAGE, "ops-sync cannot reach Sentry", "recovered", "https://status.sentry.io",
+                          "ops-sync read Sentry again.", "ops-sync reads Sentry again.")
+    yield from records
 
 
 def betterstack(existing):
@@ -1614,9 +1660,10 @@ def main():
                 print(f"Park label {row['id']}: {error}", file=sys.stderr)
         for key in sorted(conflicts):
             print(f"Multiple active records for {key}, skipping only this condition", file=sys.stderr)
+        unread = []
         errors = collect_sources([("Host health", lambda: host_health(config.get("host_health"), existing, datetime.now(timezone.utc))),
                               ("Hub deploy", lambda: hub_deploy_lag(existing, datetime.now(timezone.utc))),
-                              ("Sentry", lambda: sentry(existing)),
+                              ("Sentry", lambda: sentry_or_outage(existing, datetime.now(timezone.utc), args.apply, unread)),
                               ("Better Stack", lambda: betterstack(existing)),
                               *ci_sources,
                               ("TestFlight", lambda: testflight(existing)),
@@ -1633,7 +1680,7 @@ def main():
                 continue
             close_merged_claims(repo, prs, by_id, args.apply, failures)
         errors += landing_pass(args.apply)
-        errors += report_items(failures, existing, conflicts, args.apply, complete=not errors)
+        errors += report_items(failures, existing, conflicts, args.apply, complete=not errors and not unread)
         return finish(errors, args.apply)
 
 
