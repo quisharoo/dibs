@@ -46,6 +46,9 @@ what counts as the public interface.
 
 ### Changed
 
+- Hub buttons show when a request is in progress and block repeat submissions.
+  **Inbox** confirms saved answers immediately, then refreshes in the
+  background. Forms still work without JavaScript (hub-pf2ib).
 - **Inbox** shows which requests need attention now and what work they block.
   **Up next** and **Can wait** link to the remaining requests. Ranking uses
   priority and due dates from the blocked work (hub-vypey).

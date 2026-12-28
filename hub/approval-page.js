@@ -1,3 +1,4 @@
+import { formScript } from './feedback.js';
 import { count, html, layout, matchCode, when } from './page.js';
 
 /** @typedef {{actor:string,kind:string,source:string,space?:string,created:number,digest:string}} Request */
@@ -121,8 +122,9 @@ export function approvePage({
   const caption = oauth
     ? 'It must match the code shown in the app.'
     : `It must match the code shown on ${html(actor)}.`;
-  const body = `<a class="back" href="/admin">← Inbox</a><p class="over">${oauth ? 'An app wants access to' : (WHO[kind] ?? 'A client') + ' wants to connect'}</p><h1>${name}</h1><p class="meta">${kindLabel(kind)} · from ${html(source)} · ${when(created)}</p>${matchCode(digest.slice(0, 12), caption)}<p class="warn">Sent from <strong>${html(source)}</strong>${others > 0 ? `, with <strong>${count(others, 'other request')}</strong> from that network waiting` : ''}. Approve only if you started this request.</p>${notice ? '<p>' + html(notice) + '</p>' : ''}${kind === 'session' ? '<p class="note">Access expires 24 hours after approval. You can revoke it sooner under Manage → Saved access.</p>' : ''}<form method="post">${sections}<p class="note">Write tools change data. Nothing here can delete or sweep.</p><div class="actions"><button class="go block">Approve</button>${viewOnly ? '<button class="btn block" name="access" value="view">Approve view only</button>' : ''}<button class="textbtn" form="deny" name="action" value="deny">Deny request</button></div></form><form id="deny" method="post" action="/admin"><input type="hidden" name="id" value="${html(id)}"></form><ul class="facts">${oauth ? '' : `<li>${html(actor)} made its own key. Approving shares no secret.</li>`}<li>You can revoke access later under Manage → Saved access.</li></ul>`;
+  const body = `<a class="back" href="/admin">← Inbox</a><p class="over">${oauth ? 'An app wants access to' : (WHO[kind] ?? 'A client') + ' wants to connect'}</p><h1>${name}</h1><p class="meta">${kindLabel(kind)} · from ${html(source)} · ${when(created)}</p>${matchCode(digest.slice(0, 12), caption)}<p class="warn">Sent from <strong>${html(source)}</strong>${others > 0 ? `, with <strong>${count(others, 'other request')}</strong> from that network waiting` : ''}. Approve only if you started this request.</p>${notice ? '<p>' + html(notice) + '</p>' : ''}${kind === 'session' ? '<p class="note">Access expires 24 hours after approval. You can revoke it sooner under Manage → Saved access.</p>' : ''}<form method="post">${sections}<p class="note">Write tools change data. Nothing here can delete or sweep.</p><div class="actions"><button class="go block" data-pending="Approving…">Approve</button>${viewOnly ? '<button class="btn block" data-pending="Approving view only…" name="access" value="view">Approve view only</button>' : ''}<button class="textbtn" data-pending="Denying…" form="deny" name="action" value="deny">Deny request</button></div></form><form id="deny" method="post" action="/admin"><input type="hidden" name="id" value="${html(id)}"></form><ul class="facts">${oauth ? '' : `<li>${html(actor)} made its own key. Approving shares no secret.</li>`}<li>You can revoke access later under Manage → Saved access.</li></ul>`;
   return layout({
+    script: formScript,
     title: oauth ? `Connect an app to ${space}` : `Connect ${actor}`,
     body,
     nav: { ...nav, current: 'admin' }
@@ -144,11 +146,13 @@ export function approvedPage({ entry, grants, read, nav }) {
   const summary = `${count(tools.length, 'tool')}: ${view} view, ${tools.length - view} change`;
   if (kind === 'oauth')
     return layout({
+      script: formScript,
       title: `Approved ${space} access`,
       nav: { ...nav, current: 'admin' },
       body: `<div class="done" role="status"><span class="check" aria-hidden="true"></span><div><h1>Access approved</h1><p class="meta">App · ${html(space ?? '')} · ${summary}</p></div></div><section class="card"><h2>What happens next</h2><p>Go back to the app that asked. It updates by itself and then asks you to allow access.</p></section><div class="actions"><a class="btn block" href="/admin">Back to inbox</a></div>`
     });
   return layout({
+    script: formScript,
     title: `Approved ${actor}`,
     nav: { ...nav, current: 'admin' },
     body: `<div class="done" role="status"><span class="check" aria-hidden="true"></span><div><h1>${html(actor)} is approved</h1><p class="meta">${kindLabel(kind)} · ${summary}</p></div></div><section class="card"><h2>What happens next</h2><ol><li>If the installer is still waiting, it finishes by itself within a few seconds.</li><li>If it already stopped (for example with <code class="nowrap">--no-wait</code>), run the finish command it printed on ${html(actor)}, or the install again.</li></ol></section><div class="actions"><a class="btn go block" href="/admin">Back to inbox</a></div>`
@@ -163,6 +167,7 @@ export function approvedPage({ entry, grants, read, nav }) {
  */
 export function stoppedPage({ heading, text, back, nav }) {
   return layout({
+    script: formScript,
     title: heading,
     nav: { ...nav, current: 'admin' },
     body: `<a class="back" href="/admin">← Inbox</a><div class="notice bad" role="alert"><h1>${html(heading)}</h1><p>${html(text)}</p></div><div class="actions">${back ? `<a class="btn go block" href="${html(back)}">Back to the request</a>` : '<a class="btn block" href="/admin">Back to inbox</a>'}</div>`

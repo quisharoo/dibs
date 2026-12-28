@@ -612,7 +612,7 @@ test('Tailscale approval has no passkey routes or script', async (t) => {
     /^<!doctype html>.*<h1>Manage<\/h1>.*<h2>Invite an agent<\/h2>/s
   );
   assert.doesNotMatch(admin.body, /passkey/i);
-  // The only script is the invite copy button, which makes no requests.
+  // Manage permits the local form and copy controls, with no network access.
   const csp = String(admin.headers['content-security-policy']);
   assert.match(csp, /script-src 'sha256-[^']+';/);
   assert.ok(csp.includes(`script-src 'sha256-${inviteScriptHash}';`));

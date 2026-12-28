@@ -8,6 +8,7 @@ import {
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { formScript } from './feedback.js';
 
 /**
  * Passkey (WebAuthn) owner sign-in for owner-key hubs (decision 0007). Only
@@ -381,14 +382,22 @@ export function passkeys(directory, host, origin, now) {
  * hash; it posts JSON to the same origin, which sends the Origin header the
  * hub checks.
  */
-export const passkeyScript = `const b64=(b)=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+export const passkeyScript =
+  formScript +
+  `const b64=(b)=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
 const bytes=(s)=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),(c)=>c.charCodeAt(0));
 const button=document.getElementById('passkey');
 const statusLine=document.getElementById('passkey-status');
 async function post(path,body){const reply=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!reply.ok)throw new Error(await reply.text());return reply.json();}
 async function signIn(){const o=await post('/admin/login/challenge',{});const c=await navigator.credentials.get({publicKey:{challenge:bytes(o.challenge),rpId:o.rpId,timeout:o.timeout,userVerification:'preferred',allowCredentials:[]}});const r=await post('/admin/login/passkey',{id:c.id,clientDataJSON:b64(c.response.clientDataJSON),authenticatorData:b64(c.response.authenticatorData),signature:b64(c.response.signature),next:button.dataset.next});location.assign(r.next);}
 async function register(){const o=await post('/admin/passkey/challenge',{});const c=await navigator.credentials.create({publicKey:{challenge:bytes(o.challenge),rp:o.rp,user:{id:bytes(o.user.id),name:o.user.name,displayName:o.user.name},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-8}],authenticatorSelection:{residentKey:'required',requireResidentKey:true,userVerification:'preferred'},attestation:'none',excludeCredentials:o.exclude.map((id)=>({type:'public-key',id:bytes(id)})),timeout:o.timeout}});await post('/admin/passkey/register',{id:c.id,clientDataJSON:b64(c.response.clientDataJSON),attestationObject:b64(c.response.attestationObject)});location.reload();}
-if(button&&window.PublicKeyCredential){button.hidden=false;button.addEventListener('click',async()=>{statusLine.textContent='';try{await(button.dataset.action==='register'?register():signIn());}catch(error){statusLine.textContent=error instanceof Error?error.message:String(error);}});}`;
+if(button&&window.PublicKeyCredential){button.hidden=false;button.addEventListener('click',async()=>{
+  const creating=button.dataset.action==='register';
+  if(!action.start(button,creating?'Adding passkey…':'Signing in…'))return;
+  statusLine.textContent='';
+  try{await(creating?register():signIn());}
+  catch(error){action.finish();statusLine.textContent=error instanceof Error?error.message:String(error);}
+});}`;
 export const passkeyScriptHash = createHash('sha256')
   .update(passkeyScript)
   .digest('base64');

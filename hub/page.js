@@ -119,6 +119,14 @@ button,.btn,.field input,.field textarea{font:inherit;color:var(--ink);backgroun
 .field input,.field textarea{display:block;width:100%;margin-top:var(--tight);background:var(--page)}
 button,.btn{font-weight:600;padding-inline:var(--inset);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;max-width:100%}
 button[hidden]{display:none}
+button,.btn,summary,.option,[data-inbox] a{touch-action:manipulation}
+button:active,a.btn:active,summary:active,.option:active{box-shadow:inset 0 0 0 2px currentColor;filter:brightness(.91)}
+[aria-busy=true]{cursor:progress}
+button[aria-busy=true],.btn[aria-busy=true]{background:var(--panel);color:var(--muted);border:var(--outline)}
+.feedback:not([hidden]){position:sticky;z-index:1;bottom:max(var(--gap),env(safe-area-inset-bottom));display:flex;align-items:center;gap:var(--tight);max-width:min(32rem,100% - 2 * var(--gutter));margin:var(--gap) auto;padding:var(--tight) var(--gap);border:var(--rule);border-radius:var(--panel-radius);background:var(--pill);color:var(--pill-ink);box-shadow:0 2px 12px #0002}
+.feedback.bad{background:var(--bad);border-color:var(--red);color:var(--ink)}
+.feedback p[role=status]{flex:1;min-width:0;color:inherit;max-height:30vh;overflow:auto}
+.feedback button{color:inherit;background:transparent;border-color:transparent;text-decoration:underline}
 .go{background:var(--green);color:#fff;border-color:transparent}
 .textbtn{background:none;border-color:transparent;color:var(--red);font-weight:500}
 .small{min-height:var(--target);padding-inline:var(--gap);font-size:15px}

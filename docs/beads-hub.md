@@ -869,8 +869,12 @@ days. If the hub cannot establish priority, the question stays visible under
 **Priority unknown**. Refresh to check again.
 
 Selecting an option is local to the page. **Send answer** records the final
-choice. **Mark done** reports that the owner has finished their part. Use
-`dibs moved` to see how many requests are waiting. Agents raise one with
+choice. **Mark done** reports that the owner has finished their part. Wait for
+confirmation before assuming an answer was saved. The inbox then updates in the
+background. If the result is uncertain, use **Refresh** to check before trying
+again. Without JavaScript, the form returns to the inbox.
+
+Use `dibs moved` to see how many requests are waiting. Agents raise one with
 `dibs gate create --blocks <id> --authority taste --question "Ship it?" --why "Review complete" --option "Ship=Release now" --option "Wait=Hold release"`.
 See `dibs gate create --help` for both decision and task forms.
 

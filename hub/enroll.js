@@ -28,6 +28,7 @@ import {
   spaceScopes
 } from './cli.js';
 import { clientsBehind, recordClient } from './clients.js';
+import { formScriptHash, inboxScriptHash } from './feedback.js';
 import { openHumanGates } from './gates.js';
 import {
   bearerToken,
@@ -540,7 +541,7 @@ export function ownerKey(
         layout({
           title: 'Sign in',
           script: passkeyScript,
-          body: `<h1>Sign in</h1><p class="lede">${identities.size > 1 ? 'Use your personal key.' : 'Owner only.'} Approvals and access live here.</p><button id="passkey" class="go block" type="button" data-action="sign-in" data-next="${html(next)}" hidden>Sign in with a passkey</button><p id="passkey-status" role="status"></p><form method="post" action="/admin/login"><input type="hidden" name="next" value="${html(next)}"><label class="field">${identities.size > 1 ? 'Personal key' : 'Owner key'} <input type="password" name="key" autocomplete="current-password" required></label><button class="block">${identities.size > 1 ? 'Sign in' : 'Sign in with the owner key'}</button></form>`
+          body: `<h1>Sign in</h1><p class="lede">${identities.size > 1 ? 'Use your personal key.' : 'Owner only.'} Approvals and access live here.</p><button id="passkey" class="go block" type="button" data-action="sign-in" data-next="${html(next)}" hidden>Sign in with a passkey</button><p id="passkey-status" role="status"></p><form method="post" action="/admin/login" data-pending="Signing in…"><input type="hidden" name="next" value="${html(next)}"><label class="field">${identities.size > 1 ? 'Personal key' : 'Owner key'} <input type="password" name="key" autocomplete="current-password" required></label><button class="block">${identities.size > 1 ? 'Sign in' : 'Sign in with the owner key'}</button></form>`
         })
       );
     }
@@ -609,7 +610,7 @@ export function ownerKey(
       const rows = (await keys.list())
         .map(
           (c) =>
-            `<li><span class="dot" aria-hidden="true"></span><div class="grow"><p class="title">Added ${html(c.created)}</p><p class="meta"><code>${html(c.id.slice(0, 12))}</code></p></div><div class="side"><form method="post"><input type="hidden" name="id" value="${html(c.id)}"><button class="textbtn small" name="action" value="revoke">Remove</button></form></div></li>`
+            `<li><span class="dot" aria-hidden="true"></span><div class="grow"><p class="title">Added ${html(c.created)}</p><p class="meta"><code>${html(c.id.slice(0, 12))}</code></p></div><div class="side"><form method="post" data-pending="Removing…"><input type="hidden" name="id" value="${html(c.id)}"><button class="textbtn small" name="action" value="revoke">Remove</button></form></div></li>`
         )
         .join('');
       return res.type('html').send(
@@ -944,20 +945,20 @@ export function enrollment(
    * Headers every owner page sends.
    *
    * @param {import('express').Response} res
-   * @param {'passkey'|'invite'} [script] - Sign-in and passkey pages run the
-   * WebAuthn script and Manage the invite copy button, each allowed by its
-   * hash; no other owner page runs any script.
+   * @param {'passkey'|'invite'|'inbox'|'form'} script
    */
   function ownerHeaders(res, script) {
-    const scripts =
-      script === 'passkey'
-        ? `script-src 'sha256-${passkeyScriptHash}'; connect-src 'self'; `
-        : script === 'invite'
-          ? `script-src 'sha256-${inviteScriptHash}'; `
-          : '';
+    const hash = {
+      passkey: passkeyScriptHash,
+      invite: inviteScriptHash,
+      inbox: inboxScriptHash,
+      form: formScriptHash
+    }[script];
+    const connect =
+      script === 'inbox' || script === 'passkey' ? "connect-src 'self'; " : '';
     res.set({
       'Cache-Control': 'no-store',
-      'Content-Security-Policy': `default-src 'none'; style-src 'sha256-${styleHash}'; ${scripts}frame-ancestors 'none'; form-action 'self'`,
+      'Content-Security-Policy': `default-src 'none'; style-src 'sha256-${styleHash}'; script-src 'sha256-${hash}'; ${connect}frame-ancestors 'none'; form-action 'self'`,
       // Browsers send `Origin: null` on form posts under no-referrer, which
       // fails the origin check below. same-origin keeps the real origin.
       'Referrer-Policy': 'same-origin'
@@ -994,7 +995,7 @@ export function enrollment(
   privateApp.all(['/admin', '/approve/:id'], async (req, res) => {
     ownerHeaders(
       res,
-      req.path === '/admin' && isManage(req) ? 'invite' : undefined
+      req.path !== '/admin' ? 'form' : isManage(req) ? 'invite' : 'inbox'
     );
     let person;
     if (signIn) {

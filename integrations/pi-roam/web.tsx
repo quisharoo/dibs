@@ -77,11 +77,17 @@ function Launch({ id, place }: { id: string; place: WorkspaceId }) {
 		[id],
 	);
 	const busy = useRef(false);
+	const [starting, setStarting] = useState(false);
 	return (
 		<>
 			<label>
 				Project{" "}
-				<select className={s.pill} value={where} onChange={(e) => choose(e.target.value as WorkspaceId)}>
+				<select
+					disabled={starting}
+					className={s.pill}
+					value={where}
+					onChange={(e) => choose(e.target.value as WorkspaceId)}
+				>
 					<option value={place}>Global</option>
 					{places.kind === "ready" &&
 						places.rows
@@ -93,7 +99,13 @@ function Launch({ id, place }: { id: string; place: WorkspaceId }) {
 							))}
 				</select>
 			</label>
-			<p>Task attached · {id}. Add your message below. Sending starts a private session, not a claim.</p>
+			<p>
+				<output>
+					{starting
+						? "Starting private session…"
+						: `Task attached · ${id}. Add your message below. Sending starts a private session. It does not claim the task.`}
+				</output>
+			</p>
 			<Composer
 				ref={attach}
 				draft={draft}
@@ -106,6 +118,7 @@ function Launch({ id, place }: { id: string; place: WorkspaceId }) {
 						throw Error("Project or model unavailable. Check your selection and retry.");
 					if (busy.current) throw Error("Already starting this session.");
 					busy.current = true;
+					setStarting(true);
 					try {
 						const { workspace } = await make.makeWorkspace(
 							{ kind: SessionWorkspace.name, name: `Dibs · ${id}`, input: { shared: false, model } },
@@ -115,6 +128,7 @@ function Launch({ id, place }: { id: string; place: WorkspaceId }) {
 						links.open({ kind: "workspace", workspace }, { kind: "app", app: CodingApp });
 					} finally {
 						busy.current = false;
+						setStarting(false);
 					}
 				}}
 			/>
@@ -182,7 +196,13 @@ function Tasks({ held, place }: { held: Held<typeof Queue, typeof empty>; place:
 			<section className={s.wrap}>
 				<header className={s.line}>
 					<h1>Dibs</h1>
-					<button type="button" className={s.pill} disabled={action.pending} onClick={refresh}>
+					<button
+						type="button"
+						className={s.pill}
+						aria-busy={action.pending}
+						disabled={action.pending}
+						onClick={refresh}
+					>
 						{action.pending ? "Loading…" : "Refresh"}
 					</button>
 				</header>
