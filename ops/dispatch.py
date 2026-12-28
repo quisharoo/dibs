@@ -504,6 +504,7 @@ def account_login():
     # Only a missing file may print nothing and succeed. A failed read must fail the run.
     script = 'if [ -e "$1" ] || [ -L "$1" ]; then exec /bin/cat "$1"; fi'
     text = subprocess.run(as_worker_user(["/bin/sh", "-c", script, "sh", path], {}),
+                          cwd="/",  # The account is denied the operator's home, and a shell there complains.
                           stdout=subprocess.PIPE, text=True, timeout=30, check=True).stdout
     return login_values(text) if text else set()
 
@@ -713,6 +714,11 @@ def work(row, repo, root, sha):
         args, writes_report = worker_command(root, output, HOST_WORKER if host else None)
         args = as_worker_user(args, env)
         login = account_login() if WORKER_USER else set()
+        if WORKER_USER:
+            # Otherwise a login kept elsewhere, such as a keychain, would look checked.
+            print("Checking the worker's output for its Codex login" if login else
+                  "No Codex login in the worker account's .codex/auth.json, so its output is not checked for one",
+                  file=log, flush=True)
         with contextlib.ExitStack() as stack:
             stdout = log if writes_report else stack.enter_context(output.open("x"))
             if WORKER_USER:
@@ -1130,7 +1136,8 @@ def blocked(row, note, *, commented=False):
 # The dispatch that parked a bead under needs:host after failing itself. run-latest
 # runs main's copy of this file each time, so its content names the release.
 PARKED_BY = "host_parked_by"
-VERSION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+# The "v" keeps an all-digit hash from being read back as a number, without any leading zeros.
+VERSION = "v" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 
 
 def release_stale(rows):

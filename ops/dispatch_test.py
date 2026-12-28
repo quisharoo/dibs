@@ -1399,7 +1399,7 @@ class WorkerUser(unittest.TestCase):
         ):
             self.enterContext(patch.object(d, "lend_checkout"))
             self.enterContext(patch.object(d, "reclaim_checkout"))
-            self.enterContext(patch.object(d, "account_login", return_value=set()))
+            account_login = self.enterContext(patch.object(d, "account_login", return_value=set()))
             root = Path(tmp) / "repo"
             root.mkdir()
             (root / d.SCRATCH).mkdir()
@@ -1407,6 +1407,14 @@ class WorkerUser(unittest.TestCase):
             self.assertEqual(d.work(task(), "org/app", root, "abc"), {"result": "stuck"})
             self.assertEqual(seen["report"], root / d.SCRATCH / "report")
             self.assertEqual(seen["args"][:4], ["sudo", "-n", "-u", "_dibsworker"])
+            # The log says whether there was a login to check for, and never what it is.
+            log = Path(tmp) / "hub-43.log"
+            self.assertIn("is not checked for one", log.read_text())
+            log.unlink()
+            (root / d.TASK_DATA).unlink()
+            account_login.return_value = {"test-login-" + "a1" * 12}
+            d.work(task(), "org/app", root, "abc")
+            self.assertEqual(log.read_text(), "Checking the worker's output for its Codex login\n")
 
     def worker_account(self):
         """A stand-in for the worker account: sudo runs the command as the test's
@@ -1457,6 +1465,7 @@ os.execv(command[0], command)
         with patch.object(d.subprocess, "run", wraps=subprocess.run) as run:
             d.account_login()
         self.assertEqual(run.call_args.args[0][:6], ["sudo", "-n", "-u", "_dibsworker", "/usr/bin/env", "-i"])
+        self.assertEqual(run.call_args.kwargs["cwd"], "/")  # The operator's home is closed to it.
         login.unlink()
         login.symlink_to(tmp / "gone")
         with self.assertRaises(subprocess.CalledProcessError):

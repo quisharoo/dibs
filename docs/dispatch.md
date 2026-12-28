@@ -200,11 +200,12 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   start, the run fails; it never falls back to the operator. A process the
   worker detaches into its own session can outlive the run. Dispatch checks
   reports and changes for this account's Codex login (`.codex/auth.json`) as it
-  does for `container`, with the same limits. It doesn't check the account's
-  other logins, and a worker with network access can send any of them elsewhere
-  itself. Per-user locks are not shared between accounts: pass a shared path in
-  the argv, such as `["/usr/bin/env", "LOCK_PATH=/Users/Shared/…", "codex", …]`.
-  Remove `worker_user` before enabling `container`.
+  does for `container`, with the same limits. Each worker log says whether it
+  found one. It doesn't check the account's other logins, and a worker with
+  network access can send any of them elsewhere itself. Per-user locks are not
+  shared between accounts: pass a shared path in the argv, such as
+  `["/usr/bin/env", "LOCK_PATH=/Users/Shared/…", "codex", …]`. Remove
+  `worker_user` before enabling `container`.
 - A bead needs exactly one `repo:` label: without one dispatch blocks it at once
   instead of defaulting to the workflow repository. Provider errors (`gh`,
   network) before checkout back off to the next run and spend no attempt, up to
