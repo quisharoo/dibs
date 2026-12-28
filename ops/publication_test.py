@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -112,6 +113,24 @@ class Publication(unittest.TestCase):
             path.unlink()
         self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
         self.assertEqual(dispatch.call("git", "for-each-ref", cwd=self.origin), "")
+
+    def test_a_change_holding_the_workers_login_is_never_published(self):
+        token = "test-login-" + "a1" * 12
+        row = dict(self.row, login={token})
+        (self.root / ".gitattributes").write_text("*.dat -diff\n")
+        for name, content in (("notes.md", f"see {token}.\n".encode()), ("blob.bin", b"\0\xff" + token.encode()),
+                              ("hidden.dat", token.encode()), (token, b"named\n")):
+            path = self.root / name
+            path.write_bytes(content)
+            with self.subTest(name), self.assertRaisesRegex(dispatch.Refusal, "^Worker login found in its change$"):
+                dispatch.publish(row, "org/app", self.root, self.sha, self.report)
+            self.git("reset", "-q")
+            path.unlink()
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
+        self.assertEqual(dispatch.call("git", "for-each-ref", cwd=self.origin), "")
+        self.assertFalse(self.hub.matching("gh", "pr", "create"))
+        (self.root / "blob.bin").write_bytes(b"\0\xff")
+        self.assertEqual(dispatch.publish(row, "org/app", self.root, self.sha, self.report), "42")
 
     def test_scratch_and_dependencies_stay_out_whether_or_not_git_ignores_them(self):
         for ignored in ("", "node_modules\n.build\n"):
@@ -350,7 +369,7 @@ class DisposableCheckout(unittest.TestCase):
 
     def run_as_account(self, script):
         """A host worker with its own account, minus the account: sudo is the one part not run."""
-        account = dict(name="_dibsworker", home="/h", work_root=str(self.root.parent.parent))
+        account = dict(name="_dibsworker", home=str(self.source.parent), work_root=str(self.root.parent.parent))
         self.enterContext(patch.object(dispatch, "WORKER_USER", account))
         self.enterContext(patch.object(dispatch, "HOST_WORKER", ["sh", "-c", script, "sh", "{report}"]))
         self.enterContext(patch.object(dispatch, "as_worker_user", lambda args, env: args))
@@ -368,6 +387,30 @@ class DisposableCheckout(unittest.TestCase):
         branch = next(b for b in self.git("ls-remote", "origin").split() if "dispatch/hub-43" in b)
         self.assertEqual(self.git("--git-dir", str(self.origin), "show", branch + ":file"), "new")
         self.assertFalse(self.root.exists())
+
+    def test_worker_accounts_login_never_leaves_in_its_report_or_change(self):
+        login = self.source.parent / ".codex/auth.json"
+        login.parent.mkdir()
+        old, new = "test-login-" + "a1" * 12, "test-login-" + "b2" * 12
+        refresh = f"""echo '{{"tokens":{{"access_token":"{new}"}}}}' > {login}\n"""
+        for name, script, reason in (
+            ("change", f"echo {old} > file\n" + self.REPORT, "found in its change"),
+            ("refreshed", refresh + f"echo {new} > file\n" + self.REPORT, "found in its change"),
+            ("report", f"""echo '{{"result":"stuck","summary":"Used {old}"}}' > "$1"\n""", "found in its report"),
+            ("removed", f"rm {login}\necho new > file\n" + self.REPORT, "login missing"),
+        ):
+            login.write_text(json.dumps({"tokens": {"access_token": old}}))
+            self.row.update(status="open", assignee=None, metadata={})
+            with self.subTest(name), self.assertRaisesRegex(dispatch.Refusal, reason):
+                self.run_as_account(script)
+        self.assertNotIn("dispatch/", self.git("ls-remote", "origin"))
+        self.assertFalse(self.hub.matching("gh", "pr", "create"))
+        self.assertFalse(any(token in str(self.hub.calls) for token in (old, new)))
+        self.assertFalse(dispatch.pending_stuck("hub-43").exists())
+        login.write_text(json.dumps({"tokens": {"access_token": old}}))
+        self.row.update(status="open", assignee=None, metadata={})
+        self.run_as_account("echo new > file\n" + self.REPORT)
+        self.assertEqual(self.row["metadata"]["pr"], "42")
 
     def test_git_config_a_worker_leaves_never_runs_as_the_operator(self):
         ran = self.source.parent / "ran"

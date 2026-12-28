@@ -178,12 +178,15 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   proxy tunnels port 443 to `hosts` (default the OpenAI API names) and refuses
   names that resolve to private addresses. `codex_home` is a folder holding a
   **dedicated** worker `auth.json` (never `~/.codex`; dispatch refuses it); each
-  run gets a copy. Dependencies install in a throwaway container (Linux
-  binaries, registry access, no operator credentials), including nested
-  `package-lock.json` and `bun.lock` two folders deep. Build the image with
-  `docker build -t dibs-worker:1 ops/sandbox` on the dispatch Mac, then
-  `python3 ops/dispatch.py --dry-run <bead>` once. Replaces `worker` and
-  `worker_user`.
+  run gets a copy. Dispatch refuses a report or change that contains a value
+  from that login, including one Codex refreshed during the run. It can't spot
+  an encoded value. The saved patch and local log can still hold the login:
+  check them before sharing or reusing either. Dependencies install in a
+  throwaway container (Linux binaries, registry access, no operator
+  credentials), including nested `package-lock.json` and `bun.lock` two folders
+  deep. Build the image with `docker build -t dibs-worker:1 ops/sandbox` on the
+  dispatch Mac, then `python3 ops/dispatch.py --dry-run <bead>` once. Replaces
+  `worker` and `worker_user`.
 - For the non-container fallback on macOS, omit `container` and run
   `sudo ops/install-dispatch-user.sh "$USER" "$(command -v node)"` as the
   operator. Follow the printed login steps and copy the `worker_user` block into
@@ -195,8 +198,12 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   checkout's git history with no remote; dispatch discards that copy, and any
   other `.git` the worker made, before it publishes. If the account cannot
   start, the run fails; it never falls back to the operator. A process the
-  worker detaches into its own session can outlive the run. Per-user locks are
-  not shared between accounts: pass a shared path in the argv, such as
+  worker detaches into its own session can outlive the run. Dispatch checks
+  reports and changes for this account's Codex login (`.codex/auth.json`) as it
+  does for `container`, with the same limits. Each worker log says whether it
+  found one. It doesn't check the account's other logins, and a worker with
+  network access can send any of them elsewhere itself. Per-user locks are not
+  shared between accounts: pass a shared path in the argv, such as
   `["/usr/bin/env", "LOCK_PATH=/Users/Shared/…", "codex", …]`. Remove
   `worker_user` before enabling `container`.
 - A bead needs exactly one `repo:` label: without one dispatch blocks it at once
