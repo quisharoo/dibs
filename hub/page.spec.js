@@ -119,7 +119,8 @@ test('each owner page sends exactly its policy and runs only hashed code', async
   const pages = [
     ['/admin/login', {}, CSP.passkey, 1],
     ['/admin/passkey', session, CSP.passkey, 1],
-    ['/admin', session, CSP.invite, 1],
+    ['/admin', session, CSP.plain, 0],
+    ['/admin?view=manage', session, CSP.invite, 1],
     [path, session, CSP.plain, 0]
   ];
   for (const [page, headers, policy, scripts] of pages) {
@@ -209,14 +210,18 @@ test('the approve page keeps the fields the approval reads, and deny posts to /a
       `<form method="post"><input type="hidden" name="id" value="${id}"><button class="textbtn small" name="action" value="deny">Deny</button></form>`
     )
   );
+  assert.doesNotMatch(admin.body, /name="action" value="revoke"/);
+  const management = await call(owner, '/admin?view=manage', {
+    headers: session
+  });
   for (const field of [
     '<input type="hidden" name="kind" value="cli">',
     '<input type="hidden" name="actor" value="desk">',
     '<input type="checkbox" required name="confirm" value="yes">',
     'name="action" value="revoke"'
   ])
-    assert.ok(admin.body.includes(field), field);
-  assert.match(admin.body, /name="version" value="[a-f0-9]{64}"/);
+    assert.ok(management.body.includes(field), field);
+  assert.match(management.body, /name="version" value="[a-f0-9]{64}"/);
 
   assert.equal((await post('/admin', `id=${id}&action=deny`)).status, 303);
   const ended = await call(owner, path, { headers: session });
@@ -239,7 +244,7 @@ test('the approval confirmation is a page with next steps and a way back', async
     entry,
     grants: { work: cliTools },
     read,
-    nav: { passkeys: false }
+    nav: {}
   });
   assert.match(page, /^<!doctype html>/);
   assert.match(page, /<title>Approved laptop-01 · Dibs<\/title>/);
@@ -257,7 +262,7 @@ test('the approval confirmation is a page with next steps and a way back', async
   );
   assert.match(
     page,
-    /<a class="btn go block" href="\/admin">Back to requests<\/a>/
+    /<a class="btn go block" href="\/admin">Back to inbox<\/a>/
   );
   assertInlineAllowed(page, CSP.plain);
 
@@ -270,14 +275,14 @@ test('the approval confirmation is a page with next steps and a way back', async
     },
     grants: { work: ['list', 'create'] },
     read: (tool) => tool === 'list',
-    nav: { passkeys: false }
+    nav: {}
   });
   assert.match(app, /Go back to the app that asked/);
   assert.match(app, /work · 2 tools: 1 view, 1 change/);
   assert.doesNotMatch(app, /oauth-d/, 'the random app id is not a name');
 
   assert.match(
-    stoppedPage({ heading: 'x<y', text: 'a&b', nav: { passkeys: false } }),
+    stoppedPage({ heading: 'x<y', text: 'a&b', nav: {} }),
     /<h1>x&lt;y<\/h1><p>a&amp;b<\/p>/
   );
 
@@ -334,9 +339,11 @@ test('Tailscale owner pages carry no passkey link or script', async (t) => {
   const approve = await call(target, new URL(queued.body).pathname, {
     headers
   });
-  assert.equal(csp(admin), CSP.invite);
+  const management = await call(target, '/admin?view=manage', { headers });
+  assert.equal(csp(admin), CSP.plain);
+  assert.equal(csp(management), CSP.invite);
   assert.equal(csp(approve), CSP.plain);
-  for (const page of [admin, approve]) {
+  for (const page of [admin, management, approve]) {
     assert.equal(page.status, 200);
     assert.doesNotMatch(page.body, /passkey/i);
     assertInlineAllowed(page.body, csp(page));

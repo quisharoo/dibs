@@ -11,13 +11,14 @@ If this workspace has no Dibs tools, start at step 1 below. The repo URL is not
 an address for your private hub. If the app can't add a custom OAuth connector,
 stop and use a compatible workspace; a local trial will not connect your list.
 
-1. On the owner page, choose **Connect a workspace → Copy MCP address**. If the
-   card is missing, [enable OAuth on the hub](beads-hub.md#chatgpt-and-claude).
+1. On the owner page, choose **Manage → Connect a workspace → Copy MCP
+   address**. If the card is missing,
+   [enable OAuth on the hub](beads-hub.md#chatgpt-and-claude).
 2. In your app's connector or plugin settings, add **Dibs** as a remote MCP
    server with that address and OAuth. Use automatic registration. The app must
    be able to reach the server. No CLI, GitHub directory or machine token is
    required.
-3. Match the code on the owner page. Choose the space and tools. Start with
+3. Return to **Inbox** to match the code. Choose the space and tools. Start with
    **show** and **ready** for reading work. For a coding agent, add **claim**,
    **heartbeat**, **comment** and **close** as needed. Return to the app and
    choose **Allow**. Refresh the tools if the app caches them.
@@ -34,8 +35,8 @@ app’s tools and check again in a new session. `contract.revision` tracks this
 connection’s tool names and input schemas across calls.
 
 If `work__heartbeat` is missing from the hub’s list, or an older hub returns no
-contract, ask the owner to check **heartbeat** under **Saved access** for this
-connection in **work**. Claim and heartbeat are separate grants.
+contract, ask the owner to check **heartbeat** under **Manage → Saved access**
+for this connection in **work**. Claim and heartbeat are separate grants.
 
 If creating a task first, pass `session_id: "new"` to `work__create` when
 offered. This starts the session in the same call. For other first writes, call
@@ -51,12 +52,12 @@ claiming, check the renewal guidance in `work__claim`. When available, use
 `work__heartbeat` about once a minute with the same ID. If renewal fails or the
 agent pauses, check ownership before continuing. Use the CLI for unattended work
 that needs automatic heartbeats. If the session expires mid-task, check the
-claim before starting another session. Owners can release a stranded claim on
-the owner page.
+claim before starting another session. Owners can release a stranded claim under
+**Manage → Claimed work**.
 
 Old clients that omit the ID still act as the connection. For separate trust
-boundaries, approve separate connections. Under **Saved access**, revoke the
-connection to cut off all its sessions. Disconnect it in the app too.
+boundaries, approve separate connections. Under **Manage → Saved access**,
+revoke the connection to cut off all its sessions. Disconnect it in the app too.
 
 ## Chat app checklist
 

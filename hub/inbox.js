@@ -91,20 +91,22 @@ export async function resolveWithCore(
   for (const { id: bead, dependency_type } of gate.dependents ?? [])
     if (dependency_type === 'blocks')
       waiting.push(await show(encodeURIComponent(bead)));
+  const result = { queued: 0, closed: 0, external: 0 };
   for (const { id: bead, metadata, created_by } of waiting) {
     const path = encodeURIComponent(bead);
     // Its own job acts on the answer, such as a release train.
     const external = metadata?.inbox_follow_up === 'external';
-    if (outcome && !external)
+    if (outcome && !external) {
       // The gate still blocks it until closed below, so force the close.
       await request('POST', path + ':close', {
         actor,
         force: true,
         reason: `${closeWords[outcome]} by owner decision (gate ${id})`
       });
-    // append_notes is atomic in the core, so a concurrent note is never lost.
-    // The task may have lost its session: hand it to dispatch with the answer.
-    else
+      result.closed++;
+    } else {
+      // append_notes is atomic in the core, so a concurrent note is never lost.
+      // The task may have lost its session: hand it to dispatch with the answer.
       await request('PATCH', path, {
         actor,
         patch: {
@@ -120,6 +122,9 @@ export async function resolveWithCore(
           append_notes: `Inbox ${id}: ${answer}`
         }
       });
+      if (external) result.external++;
+      else result.queued++;
+    }
   }
   await request('POST', encodeURIComponent(id) + ':close', {
     actor,
@@ -128,6 +133,7 @@ export async function resolveWithCore(
         ? answer
         : 'The owner answered. See the linked task notes for the full answer.'
   });
+  return result;
 }
 
 /**

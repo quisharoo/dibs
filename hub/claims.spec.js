@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { administration } from './admin.js';
-import { OWNER_RELEASE_ACTOR, heldClaims, releaseClaim } from './claims.js';
+import {
+  OWNER_RELEASE_ACTOR,
+  heldClaims,
+  releaseClaim,
+  workUpdate
+} from './claims.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 
 /** @param {import('node:test').TestContext} t */
@@ -248,7 +253,7 @@ test('the owner page lists claims and releases one only with the confirm box tic
   const addr = server.address();
   assert(addr && typeof addr === 'object');
   const url = 'http://' + LOOPBACK + ':' + addr.port + '/admin';
-  const page = await (await fetch(url)).text();
+  const page = await (await fetch(url + '?view=manage')).text();
   assert.match(page, /<h2>Claimed work<\/h2>/);
   assert.doesNotMatch(page, /How work flows/, 'agents read flow, from tasks');
   assert.match(page, /pro\/codex\/671beb9b69f9 · claimed \d+ days ago/);
@@ -276,4 +281,42 @@ test('the owner page lists claims and releases one only with the confirm box tic
   const moved = await post(form + '&confirm=yes');
   assert.equal(moved.status, 409);
   assert.match(await moved.text(), /Nothing was released/);
+});
+
+test('the inbox counts work separately from human gates and refuses partial totals', async (t) => {
+  const directory = await hub(t);
+  const now = Date.now();
+  const { send, calls } = core({
+    'GET issues': () =>
+      Response.json({
+        items: [
+          { ...abandoned, status: 'in_progress' },
+          { ...abandoned, status: 'closed' },
+          { ...abandoned, status: 'closed', issue_type: 'gate' },
+          { ...abandoned, status: 'in_progress', issue_type: 'gate' }
+        ],
+        has_more: false
+      })
+  });
+  const result = await workUpdate(directory, 'project', 'http://core', send);
+  assert.deepEqual(result, { active: [abandoned.title], closed: 1 });
+  assert.equal(calls.length, 2);
+  assert.ok(
+    calls.every(
+      (c) => c.method === 'GET' && c.headers.get('Bd-Project-Id') === 'project'
+    )
+  );
+  const closed = calls.find((c) => c.path.includes('status=closed'));
+  assert(closed);
+  const after = Date.parse(
+    new URL('http://core/' + closed.path).searchParams.get('closed_after') ?? ''
+  );
+  assert(after >= now - 86400000 && after <= Date.now() - 86400000);
+  const truncated = core({
+    'GET issues': () => Response.json({ items: [], has_more: true })
+  });
+  await assert.rejects(
+    workUpdate(directory, 'project', 'http://core', truncated.send),
+    /Incomplete/
+  );
 });

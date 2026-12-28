@@ -72,7 +72,7 @@ function contract(server, names) {
     tools,
     choices,
     guidance:
-      'Compare these tools, parameters and choices with your client. If listed here but missing locally, refresh tools and start a new session. If a tool is absent here, check Saved access for this connection.'
+      'Compare these tools, parameters and choices with your client. If listed here but missing locally, refresh tools and start a new session. If a tool is absent here, check Manage → Saved access for this connection.'
   };
 }
 

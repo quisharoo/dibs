@@ -21,7 +21,7 @@ says how to reverse every step.
 **You need:**
 
 - A join link from the hub's owner, in the form `https://<hub>/join`. The owner
-  copies it with **Copy invite for an agent** on their owner page.
+  chooses **Manage → Invite an agent → Copy invite for an agent**.
 - Only for a hub on a private CA: the CA file and its SHA-256, from the owner
   through a channel you already trust.
 - A Mac or Linux shell. What the installer needs and writes:

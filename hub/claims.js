@@ -96,6 +96,50 @@ function claim(item) {
 }
 
 /**
+ * A small read-only update for the inbox. Count statuses, not inferred
+ * agent activity or successful deliveries. Never present a partial total.
+ *
+ * @param {string} directory
+ * @param {string} project
+ * @param {string} [core]
+ * @param {typeof fetch} [send]
+ */
+export async function workUpdate(
+  directory,
+  project,
+  core = 'http://127.0.0.1:18131',
+  send = fetch
+) {
+  const call = client(directory, project, core, send);
+  /** @param {'in_progress'|'closed'} status */
+  async function items(status) {
+    const query = new URLSearchParams({
+      status,
+      brief: 'true',
+      limit: String(PAGE)
+    });
+    if (status === 'closed')
+      query.set('closed_after', new Date(Date.now() - 86400000).toISOString());
+    const reply = await call('issues?' + query);
+    if (!reply.ok) throw new Error('Work update unavailable');
+    const list = page.parse(await reply.json());
+    if (list.has_more || list.next_cursor)
+      throw new Error('Incomplete work update');
+    return list.items.filter(
+      (item) => item.status === status && item.issue_type !== 'gate'
+    );
+  }
+  const [active, closed] = await Promise.all([
+    items('in_progress'),
+    items('closed')
+  ]);
+  return {
+    active: active.map((item) => item.title || item.id),
+    closed: closed.length
+  };
+}
+
+/**
  * Beads someone holds: an assignee on any unclosed bead. Stalest
  * renewal first, so an abandoned claim sits at the top.
  *

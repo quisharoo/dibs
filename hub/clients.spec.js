@@ -86,7 +86,10 @@ test('the admin page lists machines behind, escaped', async () => {
       () => false,
       async () => [],
       behind
-    ).handle(/** @type {any} */ ({ method: 'GET' }), /** @type {any} */ (res));
+    ).handle(
+      /** @type {any} */ ({ method: 'GET', query: { view: 'manage' } }),
+      /** @type {any} */ (res)
+    );
     return body;
   }
   assert.match(

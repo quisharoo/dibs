@@ -16,9 +16,9 @@ no phone inbox. If you have nobody to run a hub, you can still
 >
 > Send me the full owner page link ending in `/admin` and help me open it on
 > mobile data. Give me my sign-in key privately through a password manager.
-> Please leave a test decision in **Needs your answer** asking “Sort the sample
-> list by date or by name?” with **Date** and **Name** as choices. Have the
-> agent show me the sorted sample after I answer. Use sample data only.
+> Please leave a test decision in **Inbox** asking “Sort the sample list by date
+> or by name?” with **Date** and **Name** as choices. Have the agent show me the
+> sorted sample after I answer. Use sample data only.
 
 Include these links for your helper —
 [shared hub setup](core-setup.md#what-you-need),
@@ -32,11 +32,11 @@ Include these links for your helper —
    phone access before you enter a key.
 2. On **Sign in**, fill **Owner key** and tap **Sign in with the owner key**. If
    you see **Personal key**, use your own key and tap **Sign in**.
-3. On **Requests**, scroll to **Needs your answer**. Find the sample question.
-   Tap **Why and steps** for context, then tap **Date** to send that choice.
-4. Check that the question disappears and the agent shows the list in date
-   order. If the question stays, refresh once and ask your helper to check the
-   test.
+3. In **Inbox**, open the sample question. Read the reason and the outcomes.
+   Select **Date**. You can change your choice until you tap **Send answer**.
+4. Tap **Send answer**. Check the confirmation, then check that the agent shows
+   the list in date order. The confirmation tells you what was queued or closed.
+   The agent may still be working.
 
 Dibs sends no phone notification. Open the page when you want to see what is
 waiting.

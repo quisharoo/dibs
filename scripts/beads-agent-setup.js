@@ -21,7 +21,7 @@ const HUB_GUIDANCE = [
   '',
   'For shared work, prefer the local Dibs CLI (`dibs` or `bdh`) when configured for the intended hub and Space. Keep the same client and identity from claim through close. Never retry a failed write through another client.',
   'Without a configured CLI, use an authorized Dibs MCP connector. Check list_spaces and use the granted space tools. When work__create offers session_id "new", use it for a first write to start and create together. Otherwise call work__start_session once per agent run if available before writing. Reuse the returned session_id for every subsequent work write. Renew long claims with work__heartbeat about once a minute while active if granted. Stop and recheck ownership after any lapse.',
-  'For unrelated work, never prompt for invites, run discovery or install software just because Dibs is missing. If shared work requires a connection from chat, direct the owner to Connect a workspace → Copy MCP address. Pair a machine only when explicitly requested; if trusted discovery fails, ask for Copy invite for an agent. Never start a local trial to join an existing hub.',
+  'For unrelated work, never prompt for invites, run discovery or install software just because Dibs is missing. If shared work requires a connection from chat, direct the owner to Manage → Connect a workspace → Copy MCP address. Pair a machine only when explicitly requested; if trusted discovery fails, ask for Manage → Invite an agent → Copy invite for an agent. Never start a local trial to join an existing hub.',
   'CLI commands: `dibs ready`, `dibs show <id>`, `dibs update <id> --claim`, `dibs close <id>`. Never run plain `bd setup` in a hub-connected repository.',
   'A task id is the prefix hub-, followed by a short code of letters and digits, such as hub-x1y2z, or hub-x1y2z.3 for a child task. A message that is only a task id names a Dibs task: read it with `dibs show <id>` or the MCP show tool before searching anywhere else.',
   'When DIBS_STOP_HANDOFF=1, share an intentional progress note only by making the entire final reply one line: Dibs handoff hub-x1y2z: <shareable summary>. Use the exact task id you hold. Omit private details.',
@@ -182,7 +182,7 @@ def discover():
                 return url[1]
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         pass
-    raise ValueError("No trusted Dibs hub found. On the owner page, choose Copy invite for an agent. A local trial cannot join an existing hub.")
+    raise ValueError("No trusted Dibs hub found. On the owner page, choose Manage → Invite an agent → Copy invite for an agent. A local trial cannot join an existing hub.")
 
 
 def install(pair=None):

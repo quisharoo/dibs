@@ -1165,7 +1165,7 @@ test('the approval page names the source network and its other waiting requests'
       checked: true,
       cli: true,
       read: () => true,
-      nav: { passkeys: false },
+      nav: {},
       others
     });
   assert.match(

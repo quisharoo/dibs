@@ -10,11 +10,16 @@ import { lstat, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { administration, agentInvite, inviteScriptHash } from './admin.js';
+import {
+  administration,
+  agentInvite,
+  inviteScriptHash,
+  isManage
+} from './admin.js';
 import { approvePage, approvedPage, stoppedPage } from './approval-page.js';
 import { TICK, recordAttention } from './attention.js';
 import { authenticate } from './automation.js';
-import { heldClaims, releaseClaim } from './claims.js';
+import { heldClaims, releaseClaim, workUpdate } from './claims.js';
 import {
   cliReadTools,
   cliTools,
@@ -610,7 +615,7 @@ export function ownerKey(
       return res.type('html').send(
         layout({
           title: 'Passkeys',
-          nav: { current: 'passkey', passkeys: true },
+          nav: { current: 'manage' },
           script: passkeyScript,
           body: `<h1>Passkeys</h1><p class="lede">A passkey signs you in here. Only an owner-key sign-in can add or remove one.</p><ul class="rows">${rows || '<li class="empty">None registered</li>'}</ul><div class="actions"><button id="passkey" class="block" type="button" data-action="register" hidden>Add a passkey on this device</button></div><p id="passkey-status" role="status"></p>`
         })
@@ -769,6 +774,7 @@ export function enrollment(
               : e.vote
                 ? ' · first approval by ' + e.vote.person
                 : ''),
+          approved: Boolean(e.approved),
           code: e.digest.slice(0, 12)
         })),
     (id) => !pending.get(id)?.busy && pending.delete(id),
@@ -776,7 +782,9 @@ export function enrollment(
     async () => clientsBehind(directory, await clientRelease()),
     () => heldClaims(directory, project),
     (choice) => releaseClaim(directory, project, choice),
-    inbox
+    inbox,
+    undefined,
+    () => workUpdate(directory, project)
   );
   /** @param {string} from */
   function waitingFrom(from) {
@@ -937,7 +945,7 @@ export function enrollment(
    *
    * @param {import('express').Response} res
    * @param {'passkey'|'invite'} [script] - Sign-in and passkey pages run the
-   * WebAuthn script and /admin the invite copy button, each allowed by its
+   * WebAuthn script and Manage the invite copy button, each allowed by its
    * hash; no other owner page runs any script.
    */
   function ownerHeaders(res, script) {
@@ -984,11 +992,14 @@ export function enrollment(
       });
   }
   privateApp.all(['/admin', '/approve/:id'], async (req, res) => {
+    ownerHeaders(
+      res,
+      req.path === '/admin' && isManage(req) ? 'invite' : undefined
+    );
     let person;
     if (signIn) {
       // The owner key, not the transport, proves the owner here, so the
       // proxy may reach the TCP listener. The Tailscale header is ignored.
-      ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
       if (!rightHost(req))
         return res
           .status(403)
@@ -1004,7 +1015,6 @@ export function enrollment(
     } else {
       // The TCP listener is still used for bearer-authorized automation.
       if (!privateSockets.has(req.socket)) return res.sendStatus(403);
-      ownerHeaders(res, req.path === '/admin' ? 'invite' : undefined);
       // Serve rewrites Host on Unix backends and sets the original authority
       // itself. Only trust this header on the private socket checked above.
       if (!rightHost(req))
@@ -1022,7 +1032,7 @@ export function enrollment(
           );
     }
     const member = Boolean(team && person !== team.owner.name);
-    const nav = { passkeys: Boolean(signIn) && !member };
+    const nav = { member };
     if (req.path === '/admin') {
       if (
         req.method !== 'GET' &&
@@ -1138,7 +1148,7 @@ export function enrollment(
           .send(
             layout({
               title: 'Waiting for approval',
-              body: '<h1>One approval recorded</h1><p>Another person must approve the same tools before this request expires.</p><a href="/admin">Requests</a>'
+              body: '<h1>One approval recorded</h1><p>Another person must approve the same tools before this request expires.</p><a href="/admin">Inbox</a>'
             })
           );
       }

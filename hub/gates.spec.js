@@ -10,6 +10,22 @@ import { resolveWithCore } from './inbox.js';
 
 /** @param {Parameters<typeof administration>[4]} gates */
 async function page(gates) {
+  return render(
+    administration(
+      '/nonexistent',
+      {},
+      () => [],
+      () => false,
+      gates
+    )
+  );
+}
+
+/**
+ * @param {ReturnType<typeof administration>} admin
+ * @param {string} [path]
+ */
+async function render(admin, path = '/admin') {
   let body = '';
   const res = {
     locals: {},
@@ -20,13 +36,13 @@ async function page(gates) {
       body = value;
     }
   };
-  await administration(
-    '/nonexistent',
-    {},
-    () => [],
-    () => false,
-    gates
-  ).handle(/** @type {any} */ ({ method: 'GET' }), /** @type {any} */ (res));
+  const query = Object.fromEntries(
+    new URL(path, 'https://hub.example.test').searchParams
+  );
+  await admin.handle(
+    /** @type {any} */ ({ method: 'GET', query }),
+    /** @type {any} */ (res)
+  );
   return body;
 }
 
@@ -53,7 +69,7 @@ test('the admin page shows what is waiting on the owner, escaped', async () => {
   assert.doesNotMatch(linked, /href="javascript/);
   assert.match(
     await page(() => Promise.reject(new Error('down'))),
-    /Could not read gates/
+    /Could not load your questions/
   );
 });
 
@@ -100,17 +116,21 @@ test('owner page validates the live gate and applies each answer once', async (t
     (_, ...args) => resolveWithCore({ token: 'test', send }, ...args)
   );
   const shown = await page(gates);
+  assert.doesNotMatch(shown, / checked/);
+  assert.match(shown, /This closes the waiting task/);
+  assert.match(shown, /<details class="reply">.*Write my own answer/s);
   assert.match(
     shown,
-    /Renew the subscription\?<\/p><details><summary>Why and steps/
+    /Renew the subscription\?.*Access ends on Friday\..*<fieldset>/s
   );
   assert.match(
     shown,
-    /class="go block" name="pick" value="0">Cancel · Recommended/
+    /type="radio" name="pick" value="0" required>.*Cancel.*Recommended.*Access ends\..*Send answer/s
   );
   /** @param {string} markup */
   const version = (markup) =>
     markup.match(/name="version" value="(\w+)"/)?.[1] ?? '';
+  let location = '';
   /** @param {string} pick */
   async function post(pick, comment = '', member = false, markup = shown) {
     const raw_body = new URLSearchParams({
@@ -131,7 +151,8 @@ test('owner page validates the live gate and applies each answer once', async (t
       sendStatus(/** @type {number} */ code) {
         status = code;
       },
-      redirect(/** @type {number} */ code) {
+      redirect(/** @type {number} */ code, /** @type {string} */ path) {
+        location = path;
         status = code;
       }
     };
@@ -153,7 +174,18 @@ test('owner page validates the live gate and applies each answer once', async (t
     return true;
   });
   assert.equal(writes.length, 0);
+  assert.equal(location, '');
   assert.equal(await post('0'), 303);
+  assert.match(location, /^\/admin\?receipt=/);
+  assert.match(
+    await render(admin, location),
+    /Answer recorded. 1 task queued for follow-up/
+  );
+  assert.doesNotMatch(await render(admin, location), /Answer recorded/);
+  assert.doesNotMatch(
+    await render(admin, '/admin?receipt=fake'),
+    /Answer recorded/
+  );
   assert.equal(await post('0'), 409);
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[0].patch.add_labels, ['dispatch']);
@@ -163,6 +195,7 @@ test('owner page validates the live gate and applies each answer once', async (t
   );
   open = true;
   assert.equal(await post('1'), 303);
+  assert.match(await render(admin, location), /Answer recorded. 1 task closed/);
   assert.equal(writes[2].force, true);
   assert.match(writes[2].reason, /Won't do/);
   open = true;
@@ -172,10 +205,92 @@ test('owner page validates the live gate and applies each answer once', async (t
   gate.description = JSON.stringify(EXAMPLES[1]);
   assert.equal(await post('0'), 409);
   const task = await page(gates);
-  assert.match(task, /Sign in to the app\.<\/p><details>.*Mark done/);
+  assert.doesNotMatch(task, /type="radio"/);
+  assert.match(
+    task,
+    /Sign in to the app\..*Open Settings.*Done when.*Mark done/s
+  );
   assert.equal(await post('accept', '', false, task), 303);
+  assert.match(
+    await render(admin, location),
+    /Reported done. 1 task queued for verification/
+  );
   assert.match(
     writes[6].patch.append_notes,
     /Owner reports done.*Verify in the system/
   );
+});
+
+test('inbox opens only the first question and distinguishes unreadable from empty', async () => {
+  const questions = EXAMPLES.map((ask, index) => ({
+    id: 'hub-' + index,
+    description: JSON.stringify(ask)
+  }));
+  const shown = await page(async () => questions);
+  assert.match(shown, /2 waiting for you/);
+  assert.match(shown, /<li id="hub-0"><details class="row request" open>/);
+  assert.match(shown, /<li id="hub-1"><details class="row request">/);
+  assert.doesNotMatch(
+    shown,
+    /view=manage" aria-current|Saved access|Claimed work|Invite an agent/
+  );
+  const down = await page(async () => {
+    throw Error('down');
+  });
+  assert.doesNotMatch(down, /caught up|Nothing waiting/);
+  assert.match(down, /role="alert"/);
+});
+
+test('inbox and management load independently and count only pending connections', async () => {
+  let asks = 0,
+    adminReads = 0,
+    unavailable = false;
+  const admin = administration(
+    '/nonexistent',
+    {},
+    () => [
+      { id: 'one', kind: 'machine', actor: 'desktop', code: '123456789012' },
+      {
+        id: 'two',
+        kind: 'machine approved',
+        actor: 'laptop',
+        code: 'abcdefghijkl',
+        approved: true
+      }
+    ],
+    () => false,
+    async () => {
+      asks++;
+      return [];
+    },
+    async () => {
+      adminReads++;
+      return [];
+    },
+    undefined,
+    undefined,
+    async () => {
+      if (unavailable) throw new Error('offline');
+      return ['<coffee>'];
+    },
+    undefined,
+    async () => ({ active: ['<test>'], closed: 3 })
+  );
+  const body = await render(admin);
+  assert.equal(adminReads, 0);
+  assert.match(body, /2 waiting for you/);
+  assert.match(body, /1 connection request/);
+  assert.match(body, /&lt;coffee&gt;/);
+  assert.match(body, /1 in progress · 3 closed in 24h/);
+  assert.match(body, /&lt;test&gt;/);
+  assert.match(body, /href="\/approve\/one"/);
+  assert.doesNotMatch(body, /href="\/approve\/two"/);
+  const management = await render(admin, '/admin?view=manage');
+  assert.match(management, /Saved access/);
+  assert.equal(adminReads, 1);
+  assert.equal(asks, 1);
+  unavailable = true;
+  const partial = await render(admin);
+  assert.match(partial, /Reminders unavailable/);
+  assert.doesNotMatch(partial, /waiting for you|caught up/);
 });

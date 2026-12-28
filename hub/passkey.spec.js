@@ -335,7 +335,12 @@ test('a registered passkey signs the owner in', async (t) => {
   const session = { Cookie: cookie.split(';')[0], ...base };
   const admin = await call({ port }, '/admin', { headers: session });
   assert.equal(admin.status, 200);
-  assert.match(admin.body, /href="\/admin\/passkey"/);
+  assert.match(admin.body, /href="\/admin\?view=manage"/);
+  const management = await call({ port }, '/admin?view=manage', {
+    headers: session
+  });
+  assert.equal(management.status, 200);
+  assert.match(management.body, /href="\/admin\/passkey"/);
 
   // A passkey session cannot add or remove passkeys.
   const options = await post('/admin/passkey/challenge', {}, session);
@@ -377,7 +382,7 @@ test('sign out all devices invalidates both kinds of owner session', async (t) =
   const session = await login(1);
   /** @param {Record<string,string>} headers */
   const admin = (headers) =>
-    call({ port }, '/admin', { headers: { ...base, ...headers } });
+    call({ port }, '/admin?view=manage', { headers: { ...base, ...headers } });
   /** @param {Record<string,string>} headers */
   const logout = (headers) =>
     call({ port }, '/admin', {
@@ -600,11 +605,11 @@ test('Tailscale approval has no passkey routes or script', async (t) => {
       404,
       'Tailscale hubs keep no passkey route: ' + path
     );
-  const admin = await call({ socketPath }, '/admin', { headers });
+  const admin = await call({ socketPath }, '/admin?view=manage', { headers });
   assert.equal(admin.status, 200);
   assert.match(
     admin.body,
-    /^<!doctype html>.*<h1>Requests<\/h1>.*<h2>Invite an agent<\/h2>/s
+    /^<!doctype html>.*<h1>Manage<\/h1>.*<h2>Invite an agent<\/h2>/s
   );
   assert.doesNotMatch(admin.body, /passkey/i);
   // The only script is the invite copy button, which makes no requests.

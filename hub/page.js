@@ -58,7 +58,7 @@ code{font:.88em ui-monospace,"SF Mono",Menlo,monospace}
 .card h2{margin:0 0 var(--tight);font-size:19px;color:var(--ink);font-weight:650}
 .card ol,ol.steps{margin:0;padding-left:var(--group)}
 ol.steps{margin:var(--inset) 0}
-ol.steps li+li,.card li+li{margin-top:var(--gap)}
+ol.steps li+li,.card ol li+li{margin-top:var(--gap)}
 details.card{padding-block:0}
 details.card[open]{padding-bottom:var(--inset)}
 details.card>summary{display:flex;align-items:center;gap:var(--gap);margin-inline:calc(-1 * var(--inset));padding:var(--inset);border-radius:var(--panel-radius)}
@@ -112,14 +112,8 @@ input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--green);f
 .confirm{font-size:15px}
 .note{font-size:15px;color:var(--muted);margin:var(--tight) 0 0}
 
-.grow summary{padding-block:10px}
-.grow details p{margin:0}
-.grow details:not([open])+.choices{margin-top:var(--tight)}
-.grow details p+p,.body .meta+.meta{margin-top:var(--tight)}
+.body .meta+.meta{margin-top:var(--tight)}
 .actions{display:flex;flex-direction:column;gap:var(--tight);margin-top:var(--group)}
-.choices{margin-top:var(--inset)}
-.choices .meta{margin:4px 0 0}
-.choices .meta+button{margin-top:var(--inset)}
 label.field{display:block;font-weight:600;margin:var(--group) 0 var(--tight)}
 button,.btn,.field input,.field textarea{font:inherit;color:var(--ink);background:var(--panel);border:var(--outline);border-radius:var(--radius);min-height:var(--control);padding:var(--tight) var(--gap)}
 .field input,.field textarea{display:block;width:100%;margin-top:var(--tight);background:var(--page)}
@@ -128,7 +122,7 @@ button[hidden]{display:none}
 .go{background:var(--green);color:#fff;border-color:transparent}
 .textbtn{background:none;border-color:transparent;color:var(--red);font-weight:500}
 .small{min-height:var(--target);padding-inline:var(--gap);font-size:15px}
-.block,.card button{width:100%}
+.block,.card>button{width:100%}
 .facts{list-style:none;padding:0;margin:var(--group) 0 0;font-size:14px;color:var(--muted)}
 .facts li{display:flex;gap:var(--tight)}
 .facts li+li{margin-top:4px}
@@ -139,11 +133,51 @@ button[hidden]{display:none}
 dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px var(--inset);margin:0 0 var(--gap);font-size:15px}
 dl.kv dt{color:var(--muted)}
 dl.kv dd{margin:0;min-width:0}
+.heading{display:flex;align-items:center;justify-content:space-between;gap:var(--gap);margin-bottom:var(--gap)}
+.heading h1{margin:0}
+.heading a{flex:none}
+p.receipt{background:var(--pill);color:var(--pill-ink);padding:var(--gap) var(--inset);border-radius:var(--radius);margin-bottom:var(--inset)}
+.requests{list-style:none;padding:0;margin:0}
+.request{scroll-margin:var(--inset)}
+.request .t{grid-column:1;grid-row:2}
+.request .s{grid-row:1}
+.request[open] .t{font-size:19px}
+.request[open] .s{color:var(--pill-ink)}
+.request[open]>summary{padding-bottom:var(--tight)}
+.request .body p{margin-bottom:var(--gap)}
+.request .body>p:first-child{margin:0}
+.request .body>.note{margin-block:var(--tight) var(--gap)}
+.request .body{padding-bottom:var(--gap)}
+.request .n,.progress .n,.attention .n{gap:0}
+.evidence,.reply{color:var(--muted);font-size:15px}
+.evidence summary,.reply summary{padding-block:11px}
+.reply{margin-top:4px}
+.reply form{font-size:17px;color:var(--ink)}
+.reply .field{margin-top:0}
+.choices{margin-top:var(--inset)}
+.choices:has(fieldset:invalid) .go{background:var(--panel);color:var(--muted);border-color:var(--edge)}
+.body:has(.reply[open]) .choices{display:none}
+.reply:not([open]) .close-reply,.reply[open] .open-reply{display:none}
+.choices fieldset{margin:0 0 var(--gap);padding:0;min-width:0;border:0}
+.option{display:flex;align-items:flex-start;gap:var(--gap);padding:var(--gap);border:var(--rule);border-radius:var(--panel-radius);cursor:pointer}
+.option+.option{margin-top:var(--tight)}
+.option:hover{border-color:var(--edge)}
+.option:has(:checked){background:var(--panel);border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.option input{flex:none;width:20px;height:20px;margin:3px 0 0;accent-color:var(--green)}
+.outcome{display:block;color:var(--muted);font-size:15px;margin-top:4px}
+.option .pill{vertical-align:middle}
+.attention .t{grid-row:1/span 2}
+.attention .rows>li:last-child{border-bottom:0}
+.attention .side{flex-wrap:wrap}
+details.progress>summary{padding-block:var(--tight) var(--gap)}
+.progress .s{grid-row:1/span 2}
+.heading:has(+.progress){margin-bottom:0}
+.progress .rows>li{padding-block:var(--tight)}
 @media (hover:hover){
   button:hover,.btn:hover{border-color:var(--ink)}
   .go:hover{filter:brightness(.92);border-color:transparent}
   .textbtn:hover{border-color:currentColor}
-  a:not(.btn):hover,summary:hover .t:has(.dot),.grow summary:hover,summary:hover h2{text-decoration:underline}
+  a:not(.btn):hover,summary:hover .t,.progress>summary:hover .s,.reply summary:hover,.evidence summary:hover,summary:hover h2{text-decoration:underline}
 }
 @media (min-width:720px){
   :root{--gutter:32px}
@@ -155,6 +189,7 @@ dl.kv dd{margin:0;min-width:0}
   .actions .block{width:auto}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}`;
+export const managePath = '/admin?view=manage';
 export const styleHash = createHash('sha256').update(style).digest('base64');
 
 /**
@@ -174,7 +209,7 @@ export function html(value) {
  * The shared page. Owner pages name `nav`; public and signed-out pages leave
  * it out, so they link nowhere else on the hub.
  *
- * @param {{title:string,body:string,nav?:{current?:'admin'|'passkey',passkeys:boolean},script?:string}} page
+ * @param {{title:string,body:string,nav?:{current:'admin'|'manage',member?:boolean},script?:string}} page
  */
 export function layout({ title, body, nav, script }) {
   const link = (
@@ -183,7 +218,7 @@ export function layout({ title, body, nav, script }) {
     /** @type {boolean} */ current
   ) => `<a href="${href}"${current ? ' aria-current="page"' : ''}>${text}</a>`;
   const header = nav
-    ? `<a class="brand" href="/admin">Dibs</a><nav>${link('/admin', 'Requests', nav.current === 'admin')}${nav.passkeys ? link('/admin/passkey', 'Passkeys', nav.current === 'passkey') : ''}</nav>`
+    ? `<a class="brand" href="/admin">Dibs</a><nav>${link('/admin', 'Inbox', nav.current === 'admin')}${nav.member ? '' : link(managePath, 'Manage', nav.current === 'manage')}</nav>`
     : '<span class="brand">Dibs</span>';
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${html(title)} · Dibs</title><style>${style}</style><header class="band"><div>${header}</div></header><main>${body}</main>${script ? `<script>${script}</script>` : ''}`;
 }
