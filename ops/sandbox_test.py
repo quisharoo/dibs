@@ -139,6 +139,54 @@ class Container(unittest.TestCase):
                 d.prepare_codex_home(Path(tmp) / "run")
             self.assertEqual(sorted(p.name for p in (Path(tmp) / "run").iterdir()), ["auth.json"])
 
+    def run_container(self, worker):
+        """container_work with `worker(report, login)` in place of the container."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root, home = Path(tmp) / "hub-1", Path(tmp) / "home"
+            (root / d.SCRATCH).mkdir(parents=True)
+            home.mkdir()
+            (home / "auth.json").write_text(json.dumps(
+                {"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": {"access_token": self.LOGIN}}))
+            row = dict(id="hub-1")
+            with (patch.object(d, "CONTAINER", dict(d.CONTAINER, codex_home=str(home))),
+                  patch.object(d, "prepare_gitdir"), patch.object(d, "brief", return_value=""),
+                  patch.object(d, "run_worker", side_effect=lambda *_: worker(
+                      root / d.SCRATCH / "report", root.parent / ".hub-1-sandbox/codex/auth.json"))):
+                return d.container_work(row, "org/app", root, "abc", {}, None), row
+
+    LOGIN = "test-login-" + "a1" * 12
+    REFRESHED = "test-login-" + "b2" * 12
+
+    def test_a_report_holding_the_workers_login_is_refused_in_any_field(self):
+        for report in (dict(result="stuck", summary=f"Used {self.LOGIN}."), dict(result="done", commit=f"fix: {self.LOGIN}"),
+                       dict(result="done", checks=["ok", self.LOGIN]), {self.LOGIN: "x"}):
+            with self.subTest(report=report), self.assertRaisesRegex(d.Refusal, "^Worker login found in its report$"):
+                # Escaped, so a search of the raw file would miss it.
+                self.run_container(lambda path, _: path.write_text(json.dumps(report).replace("-", "\\u002d")))
+
+    def test_a_refreshed_login_is_refused_too(self):
+        def worker(path, login):
+            login.write_text(json.dumps({"tokens": {"access_token": self.REFRESHED}}))
+            path.write_text(json.dumps(dict(result="done", summary=self.REFRESHED)))
+
+        with self.assertRaisesRegex(d.Refusal, "in its report"):
+            self.run_container(worker)
+
+    def test_an_ordinary_report_passes_and_the_login_reaches_publication(self):
+        report = dict(result="done", summary="The chatgpt setting works")
+        found, row = self.run_container(lambda path, _: path.write_text(json.dumps(report)))
+        self.assertEqual(found, report)
+        self.assertEqual(row["login"], {self.LOGIN})
+
+    def test_a_login_the_worker_removed_or_linked_elsewhere_is_refused(self):
+        def link(path, login):
+            login.unlink()
+            login.symlink_to(path)
+
+        for tamper in (lambda _, login: login.unlink(), link):
+            with self.subTest(tamper=tamper), self.assertRaisesRegex(d.Refusal, "login missing"):
+                self.run_container(lambda path, login: (path.write_text('{"result": "done"}'), tamper(path, login)))
+
     def test_timeout_kills_the_container_not_just_the_client(self):
         args = ["docker", "run", "--name", "dibs-hub-1-abc", "img"]
         with patch.object(d, "docker") as docker:

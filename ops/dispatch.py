@@ -472,6 +472,34 @@ def prepare_codex_home(dest):
     (dest / "auth.json").chmod(0o600)
 
 
+# Shorter strings in auth.json, such as "chatgpt", are settings that ordinary text repeats.
+LOGIN_VALUE_MIN = 20
+
+
+def strings(value):
+    """Every string in parsed JSON, keys included."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for item in [*value, *value.values()] if isinstance(value, dict) else value:
+            yield from strings(item)
+
+
+def login_values(codex_home):
+    path = codex_home / "auth.json"
+    # The worker can write its copy. Never follow a link from there to an operator file.
+    if path.is_symlink() or not path.is_file():
+        raise Refusal("Worker login missing after its run")
+    return {text for text in strings(json.loads(path.read_text())) if len(text) >= LOGIN_VALUE_MIN}
+
+
+def refuse_login(values, texts, where):
+    """The worker can read its own login and untrusted text steers it, so nothing
+    it wrote may carry that login out. Catches a value as written, not an encoded one."""
+    if any(value in text for text in texts for value in values):
+        raise Refusal(f"Worker login found in its {where}")
+
+
 def sweep_worker(pgid):
     # The operator cannot signal another user's processes, so ask as that user.
     if WORKER_USER:
@@ -687,12 +715,18 @@ def container_work(row, repo, root, sha, env, log):
     try:
         prepare_gitdir(root, sha, side / "git")
         prepare_codex_home(side / "codex")
+        login = login_values(side / "codex")
         args = worker_container_args(root, row["id"], side / "git", side / "codex", container_codex_args())
         # The docker client needs the operator's PATH and HOME to find its socket; the worker gets neither.
         run_worker(args, env, log, log, root, brief(row, repo, sha))
+        login |= login_values(side / "codex")  # Codex may have refreshed its tokens.
     finally:
         shutil.rmtree(side, ignore_errors=True)
-    return json.loads(report.read_text())
+    found = json.loads(report.read_text())
+    # Before anything reads it: the report also reaches bead notes, comments and a saved stuck note.
+    refuse_login(login, strings(found), "report")
+    row["login"] = login  # publish() checks the change itself.
+    return found
 
 
 def run_worker(args, env, stdout, log, root, text):
@@ -974,6 +1008,11 @@ def publish(row, repo, root, sha, summary):
             raise Refusal("Invalid publication paths")
     # Rejects leftover conflict markers.
     call("git", "diff", "--cached", "--check", cwd=root)
+    if login := row.get("login"):
+        # --text: a file git calls binary would otherwise show no content. Bytes, as it may not be UTF-8.
+        diff = subprocess.run(["git", "diff", "--cached", "--text", "--no-ext-diff", "--no-textconv", "--no-renames"],
+                              cwd=root, stdout=subprocess.PIPE, timeout=90, check=True).stdout
+        refuse_login({value.encode() for value in login}, [diff], "change")
     title = publication_subject(row)
     call("git", *NO_HOOKS, "commit", "-m", publication_message(row), cwd=root)
     if target and repair_target(row, repo, before_push=True) is None:

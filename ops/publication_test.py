@@ -113,6 +113,24 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
         self.assertEqual(dispatch.call("git", "for-each-ref", cwd=self.origin), "")
 
+    def test_a_change_holding_the_workers_login_is_never_published(self):
+        token = "test-login-" + "a1" * 12
+        row = dict(self.row, login={token})
+        (self.root / ".gitattributes").write_text("*.dat -diff\n")
+        for name, content in (("notes.md", f"see {token}.\n".encode()), ("blob.bin", b"\0\xff" + token.encode()),
+                              ("hidden.dat", token.encode()), (token, b"named\n")):
+            path = self.root / name
+            path.write_bytes(content)
+            with self.subTest(name), self.assertRaisesRegex(dispatch.Refusal, "^Worker login found in its change$"):
+                dispatch.publish(row, "org/app", self.root, self.sha, self.report)
+            self.git("reset", "-q")
+            path.unlink()
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
+        self.assertEqual(dispatch.call("git", "for-each-ref", cwd=self.origin), "")
+        self.assertFalse(self.hub.matching("gh", "pr", "create"))
+        (self.root / "blob.bin").write_bytes(b"\0\xff")
+        self.assertEqual(dispatch.publish(row, "org/app", self.root, self.sha, self.report), "42")
+
     def test_scratch_and_dependencies_stay_out_whether_or_not_git_ignores_them(self):
         for ignored in ("", "node_modules\n.build\n"):
             (self.root / ".git/info/exclude").write_text(ignored)
