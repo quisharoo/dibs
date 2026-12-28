@@ -104,6 +104,22 @@ test('an answer reaches the waiting work before the gate closes', async (t) => {
   ]);
 });
 
+test('an answer to a gate its raiser watches starts no worker, but can still close the task', async () => {
+  const { writes, send } = core({
+    'hub-g': { ...external, id: 'hub-g', ...blocks('hub-talk') },
+    'hub-talk': { id: 'hub-talk' }
+  });
+  const options = { token: 'secret', send };
+  await resolveWithCore(options, 'hub-g', 'Keep going');
+  assert.deepEqual(writes[0].body.patch, {
+    append_notes: 'Inbox hub-g: Keep going'
+  });
+  writes.length = 0;
+  const result = await resolveWithCore(options, 'hub-g', 'Close', 'wont_do');
+  assert.equal(result.closed, 1);
+  assert.equal(writes[0].path, 'hub-talk:close');
+});
+
 test('a settling outcome closes the waiting work without dispatch', async () => {
   const { writes, send } = core({
     'hub-g': { id: 'hub-g', ...blocks('hub-old', 'hub-release') },

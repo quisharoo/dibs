@@ -1,5 +1,6 @@
 // Wake an agent by webhook when a handoff addressed to it is waiting, or when
-// one it filed has been closed by another machine.
+// one it filed has been closed by another machine, or another machine has
+// commented on one of its own (replies.js).
 // Polling the hub costs nothing; the agent only spends a turn when there is work.
 import { realpathSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { machineOf, readStore, wakeForReplies } from './replies.js';
 
 // How far back to look for finished handoffs, so a hub or webhook outage
 // shorter than this loses none.
@@ -49,7 +51,7 @@ export const config = z.object({
             .regex(/^[a-zA-Z0-9_.-]+$/)
             .optional()
             .describe(
-              'This agent\'s machine name in Dibs. Set it to also POST `{"label", "ids", "event": "closed"}` when another machine closes a `handoff-*` bead this one filed.'
+              'This agent\'s machine name in Dibs. Set it to also POST `{"label", "ids", "event": "closed"}` when another machine closes a `handoff-*` bead this one filed, and `{"label", "ids", "event": "commented", "comments": [{"bead", "comment", "machine"}]}` when another machine comments on an unfinished one that it filed or that has its label. The machine is the one the hub recorded. The text is never sent.'
             )
         })
         .describe('Webhook target')
@@ -114,9 +116,6 @@ const closedIssues = z.object({
   )
 });
 
-/** @param {string | null | undefined} actor - `machine/tool/session`. */
-const machineOf = (actor) => (actor ?? '').split('/')[0];
-
 /** @param {string} file */
 async function readJson(file) {
   try {
@@ -126,6 +125,16 @@ async function readJson(file) {
       return undefined;
     throw error;
   }
+}
+
+/**
+ * @param {string} file
+ * @param {object} value
+ */
+async function save(file, value) {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  await writeFile(file + '.tmp', JSON.stringify(value) + '\n', { mode: 0o600 });
+  await rename(file + '.tmp', file);
 }
 
 /**
@@ -213,11 +222,8 @@ export async function handoffWake({
     })
   );
   await reportClosed();
-  await mkdir(dirname(stateFile), { recursive: true, mode: 0o700 });
-  await writeFile(stateFile + '.tmp', JSON.stringify(next) + '\n', {
-    mode: 0o600
-  });
-  await rename(stateFile + '.tmp', stateFile);
+  await save(stateFile, next);
+  await reportComments();
   return sent;
 
   /**
@@ -274,6 +280,58 @@ export async function handoffWake({
     }
   }
 
+  /** Its own file, saved per pass, so a failure here loses no wake sent above. */
+  async function reportComments() {
+    const file = stateFile.replace(/\.json$/, '') + '-replies.json';
+    const store = readStore(await readJson(file));
+    for (const target of targets) {
+      const { label, filed_by } = target;
+      if (!filed_by) continue;
+      try {
+        sent += await wakeForReplies({
+          request,
+          agent: { label, machine: filed_by },
+          state: (store[label] ??= {}),
+          deliver: (comments) =>
+            deliver(
+              target,
+              label,
+              [...new Set(comments.map((c) => c.bead))],
+              'commented',
+              comments
+            ),
+          now
+        });
+      } catch (error) {
+        console.error('Comments for %s not checked: %s', label, error);
+        // Fail the unit, so a wake that cannot run is not silent.
+        process.exitCode = 1;
+      }
+    }
+    await save(file, store);
+  }
+
+  /**
+   * @param {string} method
+   * @param {string} path
+   * @param {object} [body]
+   */
+  async function request(method, path, body) {
+    const result = await send(core + '/v0/beads' + path, {
+      method,
+      headers: {
+        Authorization: 'Bearer ' + token,
+        ...(body && { 'Content-Type': 'application/json' })
+      },
+      body: body && JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!result.ok)
+      throw new Error(`core answered ${result.status} to ${method} ${path}`);
+    return result.json();
+  }
+
   /** @param {{id:string, closed_at:string}} issue - Reopened and closed again is news. */
   function closedKey({ id, closed_at }) {
     return `closed:${id}:${closed_at}`;
@@ -285,10 +343,11 @@ export async function handoffWake({
    * @param {{url:string, bearer?:string}} hookTarget
    * @param {string} label
    * @param {string[]} ids
-   * @param {'closed'} [event]
+   * @param {'closed'|'commented'} [event]
+   * @param {import('./replies.js').Reply[]} [comments]
    * @returns {Promise<string|null>} Why it failed, or null.
    */
-  async function deliver({ url, bearer }, label, ids, event) {
+  async function deliver({ url, bearer }, label, ids, event, comments) {
     /** @type {Record<string,string>} */
     const headers = { 'Content-Type': 'application/json' };
     if (bearer) headers.Authorization = 'Bearer ' + bearer;
@@ -296,7 +355,7 @@ export async function handoffWake({
       const hook = await send(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ label, ids, event }),
+        body: JSON.stringify({ label, ids, event, comments }),
         redirect: 'error',
         signal: AbortSignal.timeout(10000)
       });

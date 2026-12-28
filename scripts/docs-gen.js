@@ -262,13 +262,14 @@ async function undo() {
     .join(', ');
   const attention = '~/.local/state/dibs-attention';
   const pickup = '~/.local/state/dibs/pickup';
+  const replies = '~/.local/state/dibs/replies';
   const worktrees = '~/.local/share/dibs/worktrees';
   return [
     `Save work in \`${worktrees}\` first. Use \`git worktree remove\` from the repository for each unused worktree. Ask the owner to disconnect this machine.`,
     '',
     `- In \`${bin}\`, remove only the installed files (${files}). Remove \`dibs\` only if it links to \`bdh\`.`,
     `- Remove \`${config}\` and \`${client}\`. If you used \`--setup-path\`, remove the marked PATH entry from your shell settings. The installer also disables bd usage metrics.`,
-    `- Remove \`${attention}\` and \`${pickup}\` when you no longer need their state.`
+    `- Remove \`${attention}\`, \`${pickup}\` and \`${replies}\` when you no longer need their state.`
   ].join('\n');
 }
 

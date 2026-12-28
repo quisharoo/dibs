@@ -254,7 +254,8 @@ rule and the fix. Run `dibs conventions` first. Common rules:
   flags, for example
   `dibs gate create --blocks <id> --authority taste --question "Ship it?" --why "..." --option "Ship=..." --option "Wait=..."`.
   `dibs gate create --help` lists the decision and task forms. `dibs wait <id>`
-  blocks until a gate or bead closes.
+  blocks until a gate or bead closes. Add `--reply` to also wake when someone
+  else comments.
 
 ## Groom a shared backlog
 
@@ -597,8 +598,8 @@ machine.
 - Remove `~/.config/beads-hub` and `~/.local/share/beads-hub/client`. If you
   used `--setup-path`, remove the marked PATH entry from your shell settings.
   The installer also disables bd usage metrics.
-- Remove `~/.local/state/dibs-attention` and `~/.local/state/dibs/pickup` when
-  you no longer need their state.
+- Remove `~/.local/state/dibs-attention`, `~/.local/state/dibs/pickup` and
+  `~/.local/state/dibs/replies` when you no longer need their state.
 
 <!-- /generated:undo -->
 
