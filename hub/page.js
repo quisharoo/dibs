@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 export const style = `:root{
   color-scheme:light dark;
   --band:#f7f6f4;--page:#fff;--panel:#f6f6f5;--ink:#1f1f1f;--muted:#646464;--line:#e7e5e2;--edge:#8e8b86;
-  --green:#1f883d;--dot:#3fa66b;--wait:#d4a72c;--urgent:#935100;--idle:#d4d4d4;--pill:#dcf5dc;--pill-ink:#1a5e2a;--red:#cf222e;--bad:#fff0f0;--focus:#0969da;
+  --green:#1a7836;--dot:#3fa66b;--wait:#d4a72c;--urgent:#935100;--idle:#d4d4d4;--pill:#dcf5dc;--pill-ink:#1a5e2a;--red:#cf222e;--bad:#fff0f0;--focus:#0969da;
   --gutter:clamp(16px,5vw,20px);--inset:16px;--group:24px;--section:32px;
   --gap:12px;--tight:8px;--dot-size:10px;--target:44px;--control:48px;
   --rule:1px solid var(--line);--outline:1px solid var(--edge);
@@ -15,17 +15,19 @@ export const style = `:root{
 }
 @media (prefers-color-scheme:dark){:root{
   --band:#1b1b1b;--page:#121212;--panel:#1c1c1c;--ink:#ededed;--muted:#a1a1a1;--line:#333;--edge:#787878;
-  --green:#238636;--dot:#3fb950;--wait:#d29922;--urgent:#ffc36a;--idle:#555;--pill:#1d3a24;--pill-ink:#7ee2a0;--red:#ff7b72;--bad:#2d1617;--focus:#58a6ff
+  --green:#227b35;--dot:#3fb950;--wait:#d29922;--urgent:#ffc36a;--idle:#555;--pill:#1d3a24;--pill-ink:#7ee2a0;--red:#ff7b72;--bad:#2d1617;--focus:#58a6ff
 }}
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--page);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:anywhere}
+.skip{position:absolute;inset:auto auto auto var(--gutter);transform:translateY(-150%);background:var(--page);padding:var(--gap);z-index:2}
+.skip:focus{top:var(--tight);transform:none}
 .band{background:var(--band);border-bottom:var(--rule)}
-.band>div,main{max-width:34rem;margin:0 auto;padding-inline:var(--gutter)}
-.band>div{min-height:56px;display:flex;align-items:center;gap:var(--tight)}
+.band>div,main{max-width:34rem;margin:0 auto;padding-inline:max(var(--gutter),env(safe-area-inset-left)) max(var(--gutter),env(safe-area-inset-right))}
+.band>div{min-height:56px;display:flex;flex-wrap:wrap;align-items:center;gap:var(--tight)}
 .brand{font-weight:650;color:var(--ink);text-decoration:none}
 a.brand,.back,.band nav a{min-height:var(--target);display:inline-flex;align-items:center}
-.band nav{margin-left:auto;display:flex;gap:4px}
+.band nav{margin-left:auto;display:flex;flex-wrap:wrap;gap:4px}
 .band nav a{color:var(--muted);text-decoration:none;padding:0 var(--tight);border-radius:var(--radius)}
 .band nav a[aria-current]{color:var(--ink);font-weight:600;background:var(--page);box-shadow:inset 0 0 0 1px var(--line)}
 main{padding-block:var(--inset) 48px}
@@ -85,7 +87,7 @@ form>.rows:first-child{margin-top:var(--group)}
 .grow>p{margin:0}
 .grow code{display:inline-block;max-width:100%}
 .title{font-weight:650;text-decoration:none}
-.side{display:flex;align-items:center;gap:var(--tight);flex:none}
+.side{display:flex;flex-wrap:wrap;align-items:center;gap:var(--tight);flex:none}
 .side form{display:contents}
 @media (max-width:479px){
   .rows>li:has(>.side){display:grid;grid-template-columns:auto minmax(0,1fr)}
@@ -95,7 +97,7 @@ summary{cursor:pointer;min-height:var(--target)}
 details.card>summary,details.row>summary{list-style:none}
 details.card>summary::-webkit-details-marker,details.row>summary::-webkit-details-marker{display:none}
 details.row>summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px var(--gap)}
-.row .t{font-weight:650;display:flex;align-items:center;gap:var(--tight)}
+.row .t{font-weight:650;display:flex;flex-wrap:wrap;align-items:center;gap:var(--tight)}
 .row .t:has(.dot){gap:var(--gap)}
 .row .t .dot{margin-top:0}
 .row .s{color:var(--muted);font-size:15px;grid-column:1}
@@ -146,7 +148,7 @@ button[aria-busy=true],.btn[aria-busy=true]{background:var(--panel);color:var(--
 dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px var(--inset);margin:0 0 var(--gap);font-size:15px}
 dl.kv dt{color:var(--muted)}
 dl.kv dd{margin:0;min-width:0}
-.heading{display:flex;align-items:center;justify-content:space-between;gap:var(--gap);margin-bottom:var(--gap)}
+.heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--gap);margin-bottom:var(--gap)}
 .heading h1{margin:0}
 .heading a{flex:none}
 p.receipt{background:var(--pill);color:var(--pill-ink);padding:var(--gap) var(--inset);border-radius:var(--radius);margin-bottom:var(--inset)}
@@ -194,7 +196,6 @@ main>.requests .request .s{color:var(--urgent);font-weight:600}
 .option .pill{vertical-align:middle}
 .attention .t:not(:has(+.s)){grid-row:1/span 2}
 .attention .rows>li:last-child{border-bottom:0}
-.attention .side{flex-wrap:wrap}
 details.progress>summary{padding-block:var(--gap)}
 .progress .s{grid-row:1/span 2}
 .progress .rows>li{padding-block:var(--tight)}
@@ -244,9 +245,9 @@ export function layout({ title, body, nav, script }) {
     /** @type {boolean} */ current
   ) => `<a href="${href}"${current ? ' aria-current="page"' : ''}>${text}</a>`;
   const header = nav
-    ? `<a class="brand" href="/admin">Dibs</a><nav>${link('/admin', 'Inbox', nav.current === 'admin')}${nav.member ? '' : link(managePath, 'Manage', nav.current === 'manage')}</nav>`
+    ? `<a class="brand" href="/admin">Dibs</a><nav aria-label="Main">${link('/admin', 'Inbox', nav.current === 'admin')}${nav.member ? '' : link(managePath, 'Manage', nav.current === 'manage')}</nav>`
     : '<span class="brand">Dibs</span>';
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${html(title)} · Dibs</title><style>${style}</style><header class="band"><div>${header}</div></header><main>${body}</main>${script ? `<script>${script}</script>` : ''}`;
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${html(title)} · Dibs</title><style>${style}</style>${nav ? '<a class="skip" href="#content">Skip to content</a>' : ''}<header class="band"><div>${header}</div></header><main id="content" tabindex="-1">${body}</main>${script ? `<script>${script}</script>` : ''}`;
 }
 
 /**

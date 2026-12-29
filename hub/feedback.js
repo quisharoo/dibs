@@ -138,8 +138,11 @@ function inbox(action) {
   dismiss.type = 'button';
   dismiss.className = 'small';
   dismiss.textContent = 'Dismiss';
+  const refreshLink = () => document.querySelector('[data-inbox] a');
   dismiss.addEventListener('click', () => {
     panel.hidden = true;
+    const link = refreshLink();
+    if (link instanceof HTMLElement) link.focus();
   });
   panel.append(message, dismiss);
   document.body.append(panel);
@@ -169,6 +172,7 @@ function inbox(action) {
     )
       throw Error();
     const focus = document.activeElement;
+    const refreshing = focus === refreshLink();
     const anchor = Array.from(current.querySelectorAll('.request')).find(
       (row) => row.getBoundingClientRect().bottom > 0
     );
@@ -210,13 +214,17 @@ function inbox(action) {
       focus !== document.body
     )
       focus.focus({ preventScroll: true });
+    else if (refreshing) {
+      const link = refreshLink();
+      if (link instanceof HTMLElement) link.focus({ preventScroll: true });
+    }
     if (anchor?.isConnected && top !== undefined && window.scrollY > 0)
       window.scrollBy(0, anchor.getBoundingClientRect().top - top);
   }
 
   function stopRefresh() {
     ++revision;
-    const link = document.querySelector('[data-inbox] a');
+    const link = refreshLink();
     if (!link) return;
     link.textContent = 'Refresh';
     link.removeAttribute('aria-disabled');
