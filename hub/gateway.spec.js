@@ -846,6 +846,7 @@ test('binds tokens from connectors that omit resource to the MCP audience', asyn
       'list',
       'ready',
       'show',
+      'show_batch',
       'update'
     ]
   );
@@ -1093,6 +1094,7 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
               ...(parallel || mode === 'reconnect'
                 ? ['work__start_session']
                 : []),
+              'work__show_batch',
               'work__show',
               ...(mode === 'reconnect' ? ['work__create', 'work__claim'] : []),
               ...(parallel
@@ -1101,7 +1103,7 @@ for (const mode of ['project', 'read', 'parallel', 'reconnect']) {
               'household__list_items',
               'list_spaces'
             ]
-          : ['show']
+          : ['show_batch', 'show']
       );
       if (unified && (parallel || mode === 'reconnect')) {
         const claim = result.result.tools.find(
@@ -1319,6 +1321,92 @@ async function workRpc(t, core, tools) {
   return rpc;
 }
 
+test('show_batch uses one Space snapshot, preserves order and omits unrelated data', async (t) => {
+  const core = createGatewayApp();
+  const task = {
+    title: 'Read',
+    status: 'open',
+    priority: 0,
+    description: 'Work',
+    acceptance_criteria: 'Checked',
+    revision: '7'
+  };
+  const a = { id: 'hub-a', ...task };
+  const b = { id: 'hub-b', ...task };
+  /** @type {object[]} */
+  const reads = [];
+  core.post('/v0/beads/issues\\:batchGet', (req, res) => {
+    reads.push({
+      project: req.get('Bd-Project-Id'),
+      ...JSON.parse(res.locals.raw_body)
+    });
+    res.json({
+      issues: [{ ...a, notes: 'omit', metadata: { private: true } }, b],
+      missing: ['garden-other']
+    });
+  });
+  core.get('/v0/beads/issues/hub-a', (_req, res) => {
+    res.json({ ...a, notes: 'original' });
+  });
+  const rpc = await workRpc(t, core, ['show']);
+  const batch = (/** @type {string[]} */ ids) =>
+    rpc('tools/call', { name: 'work__show_batch', arguments: { ids } });
+  const ids = ['hub-b', 'garden-other', 'hub-a'];
+  const result = await batch([...ids, 'hub-b', 'garden-other']);
+  assert.deepEqual(JSON.parse(result.content[0].text), {
+    issues: [b, a],
+    missing: ['garden-other']
+  });
+  const single = await rpc('tools/call', {
+    name: 'work__show',
+    arguments: { id: 'hub-a' }
+  });
+  assert.equal(JSON.parse(single.content[0].text).notes, 'original');
+  for (const invalid of [[], ['bad/id'], Array(11).fill('hub-a')]) {
+    const reply = await batch(invalid);
+    assert.ok(!reply || reply.isError);
+  }
+  assert.deepEqual(reads, [{ project: 'workspace', ids }]);
+  const listOnly = await workRpc(t, createGatewayApp(), ['list']);
+  const tools = (await listOnly('tools/list')).tools;
+  assert.ok(
+    !tools.some(
+      (/** @type {{name:string}} */ tool) => tool.name === 'work__show_batch'
+    )
+  );
+});
+
+test('a refused or inconsistent batch never returns partial data or guesses which IDs are missing', async (t) => {
+  const core = createGatewayApp();
+  const row = {
+    id: 'hub-a',
+    revision: '1',
+    title: 'Private task',
+    status: 'open',
+    priority: 1
+  };
+  const replies = [
+    { issues: [row], missing: [] },
+    { issues: [row, row], missing: [] },
+    { issues: [row], missing: ['hub-a'] },
+    { issues: [row, { ...row, id: 'other' }], missing: [] }
+  ];
+  core.post('/v0/beads/issues\\:batchGet', (_req, res) => {
+    if (replies.length) res.json(replies.shift());
+    else res.status(403).json({ detail: 'Private task' });
+  });
+  const rpc = await workRpc(t, core, ['show']);
+  for (let i = 0; i < 5; i++) {
+    const result = await rpc('tools/call', {
+      name: 'work__show_batch',
+      arguments: { ids: ['hub-a', 'hub-b'] }
+    });
+    assert.equal(result.isError, true);
+    assert.doesNotMatch(result.content[0].text, /Private|hub-a|other/);
+  }
+  assert.equal(replies.length, 0);
+});
+
 test('work__activity filters each core page before counting and truncating', async (t) => {
   const core = createGatewayApp();
   let readyReads = 0;
@@ -1510,6 +1598,7 @@ test('list_spaces distinguishes cached definitions from missing grants', async (
   assert.ok(current.tools.work__activity);
   assert.deepEqual(current.tools.work__start_session, []);
   assert.ok(current.tools.work__create_batch);
+  assert.deepEqual(current.tools.work__show_batch, ['ids']);
   const { tools } = await rpc('tools/list');
   assert.deepEqual(
     Object.keys(current.tools),

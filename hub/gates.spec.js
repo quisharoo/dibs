@@ -89,6 +89,7 @@ test('owner page validates the live gate and applies each answer once', async (t
     description: JSON.stringify(decision)
   };
   let open = true;
+  let conflict = false;
   const gates = async () => (open ? [gate] : []);
   /** @type {any[]} */
   const writes = [];
@@ -96,13 +97,32 @@ test('owner page validates the live gate and applies each answer once', async (t
   const send = async (url, init) => {
     if (String(url).endsWith('?include_dependents=true'))
       return Response.json({
-        id: gate.id,
+        ...gate,
+        revision: '2',
+        issue_type: 'gate',
+        await_type: 'human',
+        status: 'open',
         dependents: [{ id: 'hub-t1', dependency_type: 'blocks' }]
       });
-    if (!init?.body) return Response.json({ id: 'hub-t1' });
-    writes.push(JSON.parse(String(init.body)));
-    if (String(url).endsWith('/hub-g1:close')) open = false;
-    return Response.json({});
+    if (String(url).endsWith(':batchGet'))
+      return Response.json({
+        issues: [{ id: 'hub-t1', revision: '1' }],
+        missing: []
+      });
+    assert.ok(String(url).endsWith(':batchApply'));
+    if (conflict) return new Response(null, { status: 409 });
+    const { items } = JSON.parse(String(init?.body));
+    for (const item of items) {
+      writes.push(item[item.kind]);
+      if (item.close?.target.id === gate.id) open = false;
+    }
+    return Response.json({
+      items: items.map((/** @type {any} */ item) => ({
+        issue_id: item[item.kind].target.id,
+        kind: item.kind,
+        changed: true
+      }))
+    });
   };
   const admin = administration(
     directory,
@@ -114,7 +134,8 @@ test('owner page validates the live gate and applies each answer once', async (t
     undefined,
     undefined,
     undefined,
-    (_, ...args) => resolveWithCore({ token: 'test', send }, ...args)
+    ({ shown }, ...args) =>
+      resolveWithCore({ token: 'test', send, shown }, ...args)
   );
   const shown = await page(gates);
   assert.doesNotMatch(shown, / checked/);
@@ -191,6 +212,9 @@ test('owner page validates the live gate and applies each answer once', async (t
     assert.equal(await post('0'), 409);
     return true;
   });
+  conflict = true;
+  assert.equal(await post('0'), 409);
+  conflict = false;
   assert.equal(writes.length, 0);
   assert.equal(location, '');
   assert.equal(await post('0'), 303);
@@ -206,7 +230,7 @@ test('owner page validates the live gate and applies each answer once', async (t
   );
   assert.equal(await post('0'), 409);
   assert.equal(writes.length, 2);
-  assert.deepEqual(writes[0].patch.add_labels, ['dispatch']);
+  assert.deepEqual(writes[0].patch.labels.add, ['dispatch']);
   assert.match(
     writes[0].patch.append_notes,
     /Accepted the recommendation: Cancel.*answered by alice/

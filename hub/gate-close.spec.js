@@ -112,15 +112,27 @@ async function core(t) {
         close(issues.get(id) ?? {}, reason);
       return reply({ outcomes: [] });
     }
+    if (request.method === 'POST' && path === '/issues:batchGet')
+      return reply({
+        issues: body.ids.map((/** @type {string} */ id) => issues.get(id)),
+        missing: []
+      });
     if (request.method === 'POST' && path === '/issues:batchApply') {
-      for (const item of body.items)
-        if (item.close) close(issues.get(item.close.target.id) ?? {});
-        else if (item.update)
-          Object.assign(
-            issues.get(item.update.target.id) ?? {},
-            item.update.patch
-          );
-      return reply({ results: [] });
+      const items = [];
+      for (const item of body.items) {
+        const edit = item[item.kind];
+        const issue = issues.get(edit.target.id);
+        if (!issue) return reply({}, 404);
+        if (item.close) close(issue, item.close.reason);
+        else if (item.update) {
+          const { labels, append_notes, ...patch } = edit.patch;
+          Object.assign(issue, patch);
+          if (labels?.add) issue.labels.push(...labels.add);
+          if (append_notes) issue.notes += append_notes;
+        }
+        items.push({ kind: item.kind, issue_id: issue.id, changed: true });
+      }
+      return reply({ items });
     }
     if (request.method === 'POST' && path === '/dependencies:remove') {
       const before = edges.length;

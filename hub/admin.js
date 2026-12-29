@@ -7,7 +7,13 @@ import { z } from 'zod';
 import { formScript, inboxScript } from './feedback.js';
 import { prioritise, withGateLock } from './gates.js';
 import { parseGate } from './human-gate.js';
-import { answerOf, askOf, resolveWithCore, signed } from './inbox.js';
+import {
+  GateChanged,
+  answerOf,
+  askOf,
+  resolveWithCore,
+  signed
+} from './inbox.js';
 import { count, html, layout, managePath, when } from './page.js';
 import { ACTOR } from './tools.js';
 
@@ -371,7 +377,7 @@ export function administration(
             return false;
           const { answer, outcome } = answerOf(ask, { choice, comment });
           const { queued, closed, external } = await resolve(
-            { directory },
+            { directory, shown: gate },
             gate.id,
             signed(answer, person ?? 'owner'),
             outcome
@@ -394,6 +400,9 @@ export function administration(
             .filter(Boolean)
             .join(' ');
           return true;
+        }).catch((error) => {
+          if (error instanceof GateChanged) return false;
+          throw error;
         });
         if (!applied)
           return res.status(409).send(

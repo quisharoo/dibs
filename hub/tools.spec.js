@@ -328,7 +328,8 @@ test('a grant without gate or label gets neither, over HTTP or MCP', async (t) =
     'activity',
     'create',
     'list',
-    'show'
+    'show',
+    'show_batch'
   ]);
   const refused = await rpc(reader, 'tools/call', {
     name: 'gate',

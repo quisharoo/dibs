@@ -8,6 +8,7 @@ import {
   activityFilters,
   readyFilters
 } from './activity.js';
+import { readBatch } from './batch-read.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
 import {
@@ -92,6 +93,16 @@ const REASON = z
     'A close reason holds at most 255 characters. Put detail in a comment.'
   );
 const PRIORITY = z.number().int().min(0).max(4);
+// Verification needs persisted task text, without comments or internal metadata.
+const verifiedTask = z.object({
+  id: ID,
+  revision: z.string().min(1),
+  title: z.string(),
+  status: z.string(),
+  priority: PRIORITY,
+  description: z.string().default(''),
+  acceptance_criteria: z.string().default('')
+});
 const STATUS = z.enum(['open', 'in_progress', 'blocked', 'closed', 'deferred']);
 const ISSUE_TYPE = z.enum(['task', 'bug', 'feature', 'epic', 'chore']);
 // A gate reason as JSON text or the object itself. parseGate checks the shape,
@@ -1165,6 +1176,40 @@ export async function registerTools(
   const available = Object.entries(TOOLS).filter(([name]) =>
     allowed.includes(name)
   );
+  if (allowed.includes('show')) {
+    server.registerTool(
+      prefix + 'show_batch',
+      {
+        description:
+          'Verify 1–10 exact task IDs in this Space in one snapshot. Returns issues in first-requested order with ID, revision, title, status, priority, description and acceptance criteria. Duplicate IDs appear once. Check missing for IDs that did not resolve.',
+        inputSchema: z.strictObject({ ids: z.array(ID).min(1).max(10) }),
+        annotations: { readOnlyHint: true }
+      },
+      async ({ ids }) => {
+        try {
+          const { issues, missing } = await readBatch(ids, (request) =>
+            gateway('show', actor, request)
+          );
+          const result = {
+            issues: verifiedTask.array().parse(issues),
+            missing
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+        } catch {
+          // A denied or inconsistent read is not a list of missing IDs.
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: 'Could not verify these tasks in this Space. Check access and retry.'
+              }
+            ]
+          };
+        }
+      }
+    );
+  }
   if (allowed.includes('list')) {
     server.registerTool(
       prefix + 'activity',
@@ -1213,6 +1258,7 @@ export async function registerTools(
       {
         description:
           'Create a whole graph atomically. Use a fresh idempotency_key per plan. Retry unchanged with the same key and connection to recover the key-to-ID map. Parent and blocker keys refer only to this batch.' +
+          ` Verify the returned IDs with ${prefix}show_batch.` +
           (guidance.create ?? ''),
         schema: graphSchema(schemas.create),
         execute: (gateway, _name, actor, input, holder = actor) =>

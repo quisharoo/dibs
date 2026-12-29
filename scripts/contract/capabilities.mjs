@@ -10,6 +10,7 @@ export const shared = [
     'status label label_any brief closed_after closed_before due_after due_before limit q=search.query'
   ],
   ['show', 'show', 'issues.get', 'id=@'],
+  ['show_batch', 'show', 'issues.get', 'ids=@'],
   ['ready', 'ready', 'ready.list', 'label label_any brief limit'],
   [
     'create',

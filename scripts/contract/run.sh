@@ -437,10 +437,8 @@ check 'owner-only: the refused writes left the gate open' jq -e '.[0].status == 
 check 'owner-only: the gated work still waits' gated_ready false
 plain=$(bd create 'ordinary work' -d probe --acceptance 'closed' -l repo:contract --json | jq -er .id)
 check 'owner-only: agents keep closing ordinary work' bd close "$plain" --reason 'contract probe done'
-check 'owner-only: the owner page answers the gate' node --input-type=module -e "
-  import { resolveWithCore, signed } from '$here/../../hub/inbox.js';
-  await resolveWithCore({ directory: '$work/config', core: 'http://127.0.0.1:$core_port' },
-    '$owned', signed('Accepted the recommendation: Ship. The probe ships.', 'owner'));"
+check 'owner-only: a stale answer rolls back, a retry commits once and long answers survive' \
+  node "$here/inbox.mjs" "$work/config" "$core_port" "$owned" "$gated"
 check 'owner-only: the agent reads the signed answer on the gate' jq -e \
   '.[0].status == "closed" and (.[0].close_reason | endswith("(answered by owner)"))' <<< "$(bd show "$owned" --json)"
 check 'owner-only: the answer reaches the waiting work' jq -e --arg gate "$owned" \

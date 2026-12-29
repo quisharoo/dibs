@@ -225,10 +225,39 @@ assert.deepEqual(
 const { ids } = await mcp('create_batch', {
   idempotency_key: 'parity',
   items: [
-    { ...task, key: 'root', title: 'Prepare', acceptance_criteria: 'Prepared' }
+    { ...task, key: 'root', title: 'Prepare', acceptance_criteria: 'Prepared' },
+    ...Array.from({ length: 5 }, (_, i) => ({
+      ...task,
+      key: 'item' + i,
+      title: 'Verify ' + i,
+      priority: i,
+      description: 'Description ' + i,
+      acceptance_criteria: 'Checked ' + i
+    }))
   ]
 });
 const root = ids.root;
+const keys = Object.values(ids).reverse();
+assert.equal(keys.length, 6);
+const verified = await mcp('show_batch', { ids: [...keys, root, 'ct-absent'] });
+assert.deepEqual(verified.missing, ['ct-absent']);
+assert.deepEqual(
+  verified.issues.map((row) => row.id),
+  keys
+);
+const stored = cli('show', ...keys);
+for (const row of verified.issues) {
+  const match = stored.find((task) => task.id === row.id);
+  for (const field of [
+    'title',
+    'priority',
+    'status',
+    'description',
+    'acceptance_criteria',
+    'revision'
+  ])
+    assert.equal(row[field], match[field], row.id + ' ' + field);
+}
 assert.equal(
   cli('show', root)[0].title,
   (await mcp('show', { id: 'ct-plan42' })).title

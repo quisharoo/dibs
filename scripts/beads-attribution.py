@@ -68,13 +68,15 @@ def commands(pids):
     return {int(row[0]): row[1].rstrip() for row in rows if len(row) == 2}
 
 
-def owner(parent, ancestors, commands=commands, caller=None):
+def owner(parent, ancestors, commands=commands, caller=None, pickup_pid=None):
     # An agent that names itself may run inside a known one. That outer agent
     # is then only another process, not the holder.
     named = bool(caller) and caller not in AGENT_ENV
     agent = None
     chain = []
-    while parent > 1 and parent in ancestors:
+    # A long-lived agent can itself run pickup. Its lifetime says nothing
+    # about the separate worker pickup launched for this claim.
+    while parent > 1 and parent in ancestors and str(parent) != pickup_pid:
         process = ancestors[parent]
         if not named and process.executable in AGENT_ENV:
             agent = process
@@ -939,6 +941,7 @@ def pickup(binary, args, now=time.time):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("BEADS_", "BD_")) or k == "BEADS_HUB_PROXY"}
         env["DIBS_PICKUP"] = label
+        env["DIBS_PICKUP_PID"] = str(os.getpid())
         env["BEADS_CALLER_SESSION"] = session  # So a later pass can tell this run's claims.
         env["PATH"] = f"{Path(binary).parent}{os.pathsep}{env.get('PATH', os.defpath)}"
         about = " ".join([*due, *(talk.bead for talk, _ in talks)])
@@ -1494,7 +1497,8 @@ def main(machine, binary, args):
     if args[:1] == ["activity"]:
         return show_activity(args[1:])
     try:
-        process, ancestor_tool = owner(os.getppid(), processes("-ax"), caller=os.environ.get("BEADS_CALLER"))
+        process, ancestor_tool = owner(os.getppid(), processes("-ax"), caller=os.environ.get("BEADS_CALLER"),
+                                       pickup_pid=os.environ.get("DIBS_PICKUP_PID"))
     except (OSError, ValueError, subprocess.SubprocessError):
         process, ancestor_tool = None, None
     actor, metadata = identity(machine, os.environ, process, ancestor_tool)

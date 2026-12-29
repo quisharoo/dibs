@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { readBatch } from './batch-read.js';
 import { acceptedAnswer } from './human-gate.js';
 import { REVIEW_LABEL, loadPolicy, needsReview, policyPath } from './policy.js';
 
@@ -17,12 +18,21 @@ import { REVIEW_LABEL, loadPolicy, needsReview, policyPath } from './policy.js';
  */
 const closeWords = { superseded: 'Superseded', wont_do: "Won't do" };
 
+export class GateChanged extends Error {}
+
 const issue = z.object({
+  revision: z.string().min(1),
   id: z.string(),
   created_by: z.string().nullish(),
   metadata: z
     .object({ inbox_follow_up: z.literal('external').optional() })
-    .nullish(),
+    .nullish()
+});
+const question = issue.extend({
+  issue_type: z.literal('gate'),
+  await_type: z.literal('human'),
+  description: z.string().nullish(),
+  status: z.string().min(1),
   dependents: z
     .array(z.object({ id: z.string(), dependency_type: z.string() }))
     .nullish()
@@ -36,12 +46,13 @@ const issue = z.object({
  * @param {string} [options.token] - Direct bearer token (used when directory is omitted).
  * @param {string} [options.core] - Core base URL.
  * @param {typeof fetch} [options.send]
+ * @param {{description?:string}} [options.shown] - The question the owner answered.
  * @param {string} id
  * @param {string} answer
  * @param {Outcome} [outcome] - The answer settles the waiting work.
  */
 export async function resolveWithCore(
-  { directory, token, core = 'http://127.0.0.1:18131', send = fetch },
+  { directory, token, core = 'http://127.0.0.1:18131', send = fetch, shown },
   id,
   answer,
   outcome
@@ -59,7 +70,7 @@ export async function resolveWithCore(
    * @param {object} [body]
    */
   async function request(method, path, body) {
-    const reply = await send(core + '/v0/beads/issues/' + path, {
+    const reply = await send(core + '/v0/beads' + path, {
       method,
       headers: {
         Authorization: 'Bearer ' + bearer,
@@ -69,72 +80,125 @@ export async function resolveWithCore(
       redirect: 'error',
       signal: AbortSignal.timeout(15000)
     });
+    if (reply.status === 409 || reply.status === 404) throw new GateChanged();
     if (!reply.ok)
       throw new Error(
         `Core returned HTTP ${reply.status} for ${method} ${path}`
       );
     return reply.json();
   }
-  /** @param {string} path */
-  async function show(path) {
-    const raw = await request('GET', path);
-    return issue.parse(Array.isArray(raw) ? raw[0] : raw);
-  }
+  const raw = await request(
+    'GET',
+    `/issues/${encodeURIComponent(id)}?include_dependents=true`
+  );
+  const gate = question.parse(Array.isArray(raw) ? raw[0] : raw);
+  if (
+    gate.id !== id ||
+    gate.status === 'closed' ||
+    (shown && (shown.description ?? '') !== (gate.description ?? ''))
+  )
+    throw new GateChanged();
 
-  const gate = await show(`${encodeURIComponent(id)}?include_dependents=true`);
-  // Read every waiting task before the first write, so a failed read leaves
-  // the gate open and unanswered.
+  const ids = (gate.dependents ?? [])
+    .filter((edge) => edge.dependency_type === 'blocks')
+    .map((edge) => edge.id);
+  if (ids.includes(id)) throw new GateChanged();
+  const { issues, missing } = await readBatch(ids, ({ method, path, body }) =>
+    request(method, path, body)
+  );
+  if (missing.length) throw new GateChanged();
   const policy = directory
     ? await loadPolicy(policyPath(directory, 'work'))
     : undefined;
-  const waiting = [];
-  for (const { id: bead, dependency_type } of gate.dependents ?? [])
-    if (dependency_type === 'blocks')
-      waiting.push(await show(encodeURIComponent(bead)));
   const result = { queued: 0, closed: 0, external: 0 };
-  // Whoever raised the gate is watching it and carries on by itself.
+  const items = [];
   const watched = gate.metadata?.inbox_follow_up === 'external';
-  for (const { id: bead, metadata, created_by } of waiting) {
-    const path = encodeURIComponent(bead);
-    // Its own job acts on the answer, such as a release train.
+  for (const row of issues) {
+    const { id: bead, metadata, created_by, revision } = issue.parse(row);
+    const target = { id: bead };
     const external = metadata?.inbox_follow_up === 'external';
     if (outcome && !external) {
-      // The gate still blocks it until closed below, so force the close.
-      await request('POST', path + ':close', {
-        actor,
-        force: true,
-        reason: `${closeWords[outcome]} by owner decision (gate ${id})`
+      // Only a settling option can force a close while the gate blocks it.
+      items.push({
+        kind: 'close',
+        close: {
+          target,
+          expected_version: revision,
+          force: true,
+          reason: `${closeWords[outcome]} by owner decision (gate ${id})`
+        }
       });
       result.closed++;
     } else {
-      // append_notes is atomic in the core, so a concurrent note is never lost.
-      // The task may have lost its session: hand it to dispatch with the answer.
-      await request('PATCH', path, {
-        actor,
-        patch: {
-          // The answer settles the question, not the diff: a bot's own task
-          // still opens a PR that waits for the owner.
-          ...(external || watched
-            ? {}
-            : {
-                add_labels: needsReview(policy, created_by?.split('/')[0])
-                  ? ['dispatch', REVIEW_LABEL]
-                  : ['dispatch']
-              }),
-          append_notes: `Inbox ${id}: ${answer}`
+      const follow = !external && !watched;
+      // Preserve the review requirement of the machine that filed the work.
+      const add = needsReview(policy, created_by?.split('/')[0])
+        ? ['dispatch', REVIEW_LABEL]
+        : ['dispatch'];
+      items.push({
+        kind: 'update',
+        update: {
+          target,
+          expected_version: revision,
+          patch: {
+            ...(follow ? { labels: { add } } : {}),
+            append_notes: `Inbox ${id}: ${answer}`
+          }
         }
       });
-      if (external || watched) result.external++;
-      else result.queued++;
+      if (follow) result.queued++;
+      else result.external++;
     }
   }
-  await request('POST', encodeURIComponent(id) + ':close', {
-    actor,
-    reason:
-      Array.from(answer).length <= 255
-        ? answer
-        : 'The owner answered. See the linked task notes for the full answer.'
+
+  // A standalone gate or settling decision may have no task notes. Keep the
+  // entire answer on the gate when it won't fit in core's close reason.
+  const long = Array.from(answer).length > 255;
+  const target = { id };
+  if (long)
+    items.push({
+      kind: 'update',
+      update: {
+        target,
+        expected_version: gate.revision,
+        patch: { append_notes: answer }
+      }
+    });
+  // Core checks the revision on the first edit per row. Later edits see that
+  // edit inside the same transaction. A refused close rolls back all notes,
+  // dispatch labels and settling decisions, so a retry can't apply them twice.
+  items.push({
+    kind: 'close',
+    close: {
+      target,
+      ...(long ? {} : { expected_version: gate.revision }),
+      reason: long
+        ? 'The owner answered. See this gate’s notes for the full answer.'
+        : answer
+    }
   });
+  const receipt = z
+    .object({
+      items: z
+        .array(
+          z.object({
+            kind: z.string(),
+            issue_id: z.string(),
+            changed: z.boolean()
+          })
+        )
+        .length(items.length)
+    })
+    .parse(await request('POST', '/issues:batchApply', { actor, items }));
+  for (const [index, edit] of items.entries()) {
+    const row = receipt.items[index];
+    if (
+      row.kind !== edit.kind ||
+      row.issue_id !== (edit.update ?? edit.close).target.id
+    )
+      throw new Error('Unexpected answer receipt');
+  }
+  if (!receipt.items.at(-1)?.changed) throw new GateChanged();
   return result;
 }
 

@@ -13,6 +13,9 @@ what counts as the public interface.
 
 ### Added
 
+- MCP connections with `show` can verify up to ten task IDs in one Space with
+  `show_batch`. It returns task details and revisions from one snapshot and
+  lists missing IDs separately.
 - `ops.json` accepts `app_feedback`: ops-sync files each in-app feedback report
   as a triage bead, read with a read-only key.
 - Agents wake when another machine comments on their unfinished handoff.
@@ -31,6 +34,11 @@ what counts as the public interface.
 
 ### Fixed
 
+- When an agent starts `dibs pickup`, a worker that exits no longer keeps
+  renewing its claim through the agent that started pickup.
+- An owner answer now commits together with all linked task updates. A conflict
+  leaves the question open for a retry. Long answers are saved in full on the
+  gate even when no task receives a note.
 - ops-sync closes a bead whose PR merged even if its claim lapsed before the
   next run. It used to stay open and look like unstarted work.
 - Approving an app offers **Read only**, **Work on tasks** and **Work and hand
