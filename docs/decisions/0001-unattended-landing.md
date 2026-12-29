@@ -46,7 +46,8 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
   `repo:` checkout. The [dispatcher](../dispatch.md) owns the claim. It hands
   waits to ops-sync, which returns verification to the queue. The merge closer
   closes any open bead named on a `Bead:` line of a PR merged in the last 7 days
-  ([dispatch](../dispatch.md)).
+  ([dispatch](../dispatch.md)). A bead changed after the merge stays open,
+  unless the only change was its lapsed claim being released (hub-pkqtw).
 - A repo can list the paths whose changes need Codex in
   `.github/codex-review.json` (`{"paths": [glob, ...]}`, read from the base
   commit, matched case-insensitively). A PR touching none of them can pass

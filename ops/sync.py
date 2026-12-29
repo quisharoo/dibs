@@ -673,6 +673,20 @@ def unlanded(repo, existing, now=None):
                           "No unlanded commits remain on the merged branch.", done)
 
 
+def only_reclaimed_since(ident, merged):
+    """Whether the reclaim job is all that touched a bead after its PR merged. A
+    lease can lapse between the merge and this run. That release moves updated_at
+    but adds no work, while an agent's note or a reopen does (hub-pkqtw)."""
+    bd = HOME / "services/beads-hub/bin/bd"
+    if not bd.exists():  # Events are readable only on the hub's own host.
+        return False
+    # -C: the service has no working directory, and bd finds the hub from it.
+    events = command(str(bd), "-C", str(HOME / ".local/state/beads-hub/workspace"), "sql",
+                     f"SELECT event_type FROM events WHERE issue_id = '{ident}' "
+                     f"AND created_at > '{merged.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S}'", "--json")
+    return {event["event_type"] for event in events} == {"lease_reclaimed"}
+
+
 def merge_completes(row, repo, merged):
     """Explicit waits and supervisor verification belong to resume_wait."""
     meta = row.get("metadata") or {}
@@ -702,7 +716,19 @@ def merge_completes(row, repo, merged):
         started = datetime.fromisoformat(since.replace("Z", "+00:00"))
     except ValueError:
         return False
-    return started.tzinfo is not None and started <= merged
+    if started.tzinfo is None:
+        return False
+    if started <= merged:
+        return True
+    # Judge a bead that lost its lease after the merge by the claim it had then.
+    claim = meta.get("claimed_via")
+    if row["status"] != "open" or not isinstance(claim, dict) or not isinstance(claim.get("at"), str):
+        return False
+    try:
+        claimed = datetime.fromisoformat(claim["at"].replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return claimed.tzinfo is not None and claimed <= merged and only_reclaimed_since(row["id"], merged)
 
 
 def close_merged_claim(repo, pr, ident, by_id, apply):

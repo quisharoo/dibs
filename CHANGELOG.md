@@ -23,6 +23,11 @@ what counts as the public interface.
 - A handoff gets a note when another machine's comment has waited over an hour
   for an agent that has stopped running `dibs pickup` (hub-fltsu).
 
+### Fixed
+
+- ops-sync closes a bead whose PR merged even if its claim lapsed before the
+  next run. It used to stay open and look like unstarted work.
+
 ### Security
 
 - `"human_gate_close": "owner"` in `policy.json` leaves the owner page as the
