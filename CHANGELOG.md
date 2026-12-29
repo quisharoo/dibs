@@ -31,6 +31,9 @@ what counts as the public interface.
 
 ### Fixed
 
+- An owner answer now commits together with all linked task updates. A conflict
+  leaves the question open for a retry. Long answers are saved in full on the
+  gate even when no task receives a note.
 - ops-sync closes a bead whose PR merged even if its claim lapsed before the
   next run. It used to stay open and look like unstarted work.
 - Approving an app offers **Read only**, **Work on tasks** and **Work and hand
