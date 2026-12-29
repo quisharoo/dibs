@@ -11,6 +11,7 @@ import { bearerToken } from './http.js';
 import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
 import { inheritLabels } from './inherit-labels.js';
 import { liftAcceptance } from './lift-acceptance.js';
+import { recordPickup } from './pickups.js';
 import {
   gateRefusal,
   invalidPolicy,
@@ -658,6 +659,12 @@ function mountGateway(app, directory, send, options) {
         operation,
         result.status
       );
+      if (options.space === 'work' && operation === 'ready.list' && result.ok)
+        await recordPickup(
+          directory,
+          actor,
+          new URLSearchParams(target.slice(path.length))
+        ).catch((error) => console.error('Pickup not recorded: %s', error));
 
       res
         .status(result.status)

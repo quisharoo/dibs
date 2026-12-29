@@ -9,7 +9,14 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { machineOf, readStore, wakeForReplies } from './replies.js';
+import { readPickups } from './pickups.js';
+import {
+  machineOf,
+  noteWaiting,
+  readNoted,
+  readStore,
+  wakeForReplies
+} from './replies.js';
 
 // How far back to look for finished handoffs, so a hub or webhook outage
 // shorter than this loses none.
@@ -224,6 +231,7 @@ export async function handoffWake({
   await reportClosed();
   await save(stateFile, next);
   await reportComments();
+  await reportStopped();
   return sent;
 
   /**
@@ -309,6 +317,28 @@ export async function handoffWake({
       }
     }
     await save(file, store);
+  }
+
+  /** Agents without a webhook wake themselves. Say when one has stopped. */
+  async function reportStopped() {
+    const file = stateFile.replace(/\.json$/, '') + '-waiting.json';
+    try {
+      const noted = readNoted(await readJson(file));
+      const pickups = await readPickups(directory);
+      for (const [label, { machine, at }] of Object.entries(pickups)) {
+        if (targets.some((t) => t.label === label && t.filed_by)) continue;
+        await noteWaiting({
+          request,
+          agent: { label, machine },
+          at,
+          noted: (noted[label] ??= {}),
+          now
+        }).finally(() => save(file, noted));
+      }
+    } catch (error) {
+      console.error('Waiting comments not checked: %s', error);
+      process.exitCode = 1;
+    }
   }
 
   /**
