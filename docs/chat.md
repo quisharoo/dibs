@@ -20,10 +20,10 @@ stop and use a compatible workspace; a local trial will not connect your list.
    server with that address and OAuth. Use automatic registration. The app must
    be able to reach the server. No CLI, GitHub directory or machine token is
    required.
-3. Return to **Inbox** to match the code. Choose the space and tools. Start with
-   **show** and **ready** for reading work. For a coding agent, add **claim**,
-   **heartbeat**, **comment** and **close** as needed. Return to the app and
-   choose **Allow**. Refresh the tools if the app caches them.
+3. Return to **Inbox** to match the code. Choose the space, then **Read only**,
+   **Work on tasks** or **Work and hand off**, which also creates tasks. Adjust
+   the ticked tools if needed and approve. Return to the app and choose
+   **Allow**. Refresh the tools if the app caches them.
 4. Open a new session and ask for the ready list. If the connector isn't
    available, check the app's workspace policy and which tools it enabled for
    that session. An unrelated job can proceed without Dibs.

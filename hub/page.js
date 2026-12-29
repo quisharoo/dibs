@@ -110,6 +110,11 @@ details.row[open] .n::after{transform:translateY(2px) rotate(-135deg)}
 .boxes label,.confirm{display:flex;align-items:center;gap:var(--gap);min-height:var(--target);cursor:pointer}
 input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--green);flex:none}
 .confirm{font-size:15px}
+.presets{display:grid;gap:var(--tight);margin-top:var(--gap)}
+.presets+.note{margin-bottom:var(--gap)}
+.presets[hidden]{display:none}
+.presets button{padding-inline:var(--tight)}
+.presets button[aria-pressed=true]{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
 .note{font-size:15px;color:var(--muted);margin:var(--tight) 0 0}
 
 .body .meta+.meta{margin-top:var(--tight)}
@@ -207,6 +212,7 @@ details.progress>summary{padding-block:var(--gap)}
   main{background:var(--page);border:var(--rule);border-radius:var(--panel-radius);padding-block:var(--gutter);margin-block:var(--inset) 48px}
   .actions{flex-direction:row-reverse;flex-wrap:wrap;gap:var(--gap)}
   .actions .block{width:auto}
+  .presets{grid-template-columns:repeat(3,1fr)}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}`;
 export const managePath = '/admin?view=manage';

@@ -12,6 +12,7 @@ import { enrollment } from './enroll.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 import { signIns } from './people.js';
 import { approvalSteps } from './public.js';
+import { workPresets } from './tools.js';
 
 /** @import { TestContext } from 'node:test' */
 /** @import { Express } from 'express' */
@@ -436,4 +437,30 @@ test('two people cannot share a sign-in', () => {
     'sam'
   );
   assert.throws(() => signIns(team, { owner: 'sam@example.test' }), /distinct/);
+});
+
+test('an app request offers presets but starts with nothing ticked', async (t) => {
+  const { port, signIn, approval } = await ownerKeyHub(t);
+  const url = approval.start(LOOPBACK, 'c'.repeat(64), 'work');
+  assert(url);
+  const headers = {
+    Cookie: String((await signIn(key)).headers['set-cookie']?.[0]).split(
+      ';'
+    )[0],
+    'X-Forwarded-Host': authority
+  };
+  const { body } = await call(port, new URL(url).pathname, { headers });
+  assert.doesNotMatch(body, / checked/);
+  const offered = [
+    ...body.matchAll(/data-preset="([^"]*)"[^>]*>([^<]*)<\/button>/g)
+  ].map(([, tools, label]) => ({ label, tools: tools.split(' ') }));
+  assert.deepEqual(offered, workPresets);
+  for (const { tools } of offered)
+    for (const tool of tools)
+      assert.ok(body.includes(`name="work" value="${tool}"`), tool);
+  const byLabel = Object.fromEntries(offered.map((p) => [p.label, p.tools]));
+  // A claim lapses within minutes unless the same agent can renew it.
+  for (const tools of Object.values(byLabel))
+    assert.equal(tools.includes('claim'), tools.includes('heartbeat'));
+  assert.ok(!byLabel['Work on tasks'].includes('create'));
 });

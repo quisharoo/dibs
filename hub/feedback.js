@@ -1,6 +1,6 @@
 // Static browser code. Each page permits only its own script by hash. Keep
 // user input out of scripts, including the strings used to assemble them.
-/* global document, window, HTMLButtonElement, HTMLFormElement, HTMLElement, Element, DOMParser */
+/* global document, window, HTMLButtonElement, HTMLFormElement, HTMLInputElement, HTMLElement, Element, DOMParser */
 import { createHash } from 'node:crypto';
 
 /**
@@ -77,6 +77,41 @@ function controls() {
         button.dataset.pending || form.dataset.pending || 'Working…'
       );
   });
+
+  /** @param {HTMLButtonElement} button */
+  const boxes = (button) =>
+    Array.from(button.form?.elements ?? []).filter(
+      (box) =>
+        box instanceof HTMLInputElement &&
+        box.type === 'checkbox' &&
+        box.name === button.dataset.field
+    );
+  /** Show which preset, if any, matches the ticked tools exactly. */
+  function sync() {
+    for (const button of document.querySelectorAll('button[data-preset]')) {
+      if (!(button instanceof HTMLButtonElement)) continue;
+      const tools = (button.dataset.preset ?? '').split(' ');
+      const match = boxes(button).every(
+        (box) =>
+          box instanceof HTMLInputElement &&
+          box.checked === tools.includes(box.value)
+      );
+      button.setAttribute('aria-pressed', String(match));
+      button.parentElement?.removeAttribute('hidden');
+    }
+  }
+  document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest('button[data-preset]');
+    if (!(button instanceof HTMLButtonElement)) return;
+    const tools = (button.dataset.preset ?? '').split(' ');
+    for (const box of boxes(button))
+      if (box instanceof HTMLInputElement)
+        box.checked = tools.includes(box.value);
+    sync();
+  });
+  document.addEventListener('change', sync);
+  window.addEventListener('pageshow', sync);
   return { start, finish };
 }
 
