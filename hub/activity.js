@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { parseGate } from './human-gate.js';
 import { askOf } from './inbox.js';
+import { excerpt } from './text.js';
 
 export const LABEL = z.string().regex(/^[a-z\d][\w:.-]{0,63}$/i);
 // A label or a GitHub repository. projects.js turns the second into the first.
@@ -91,7 +92,7 @@ function gateSummary(item) {
   return {
     id: item.id,
     kind: data?.kind ?? 'legacy',
-    headline: headline.replace(/\s+/g, ' ').slice(0, 160),
+    headline: excerpt(headline.replace(/\s+/g, ' '), 160),
     blocks
   };
 }
@@ -100,7 +101,7 @@ function gateSummary(item) {
 function task(item) {
   return {
     id: item.id,
-    title: item.title?.slice(0, 160),
+    title: item.title == null ? undefined : excerpt(item.title, 160),
     assignee: item.assignee,
     updated_at: item.updated_at
   };

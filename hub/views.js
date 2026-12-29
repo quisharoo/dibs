@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { boundary, excerpt } from './text.js';
 
 // Bounded views of core's rows. Core has no compact row, no relevance order
 // and returns a task's comments all or not at all, so the gateway shapes them.
@@ -241,17 +242,6 @@ const LINKS = 20;
 /** Characters of one section page. A longer single comment still comes whole. */
 const SECTION_PAGE = 8000;
 
-/**
- * Move a cut off the middle of a surrogate pair.
- *
- * @param {string} text
- * @param {number} at
- */
-function boundary(text, at) {
-  const code = text.charCodeAt(at);
-  return at > 0 && code >= 0xdc00 && code <= 0xdfff ? at - 1 : at;
-}
-
 /** @param {Row} issue
  * @returns {Row[]} Newest first, as core returns them oldest first. */
 const newestComments = (issue) =>
@@ -292,9 +282,10 @@ export function compactIssue(issue, now = Date.now()) {
     }
     // Notes are appended to, so their end is the current state.
     const tail = key === 'notes';
+    const start = text.length - EXCERPT;
     result[key] = tail
-      ? text.slice(boundary(text, text.length - EXCERPT))
-      : text.slice(0, boundary(text, EXCERPT));
+      ? text.slice(boundary(text, start) === start ? start : start + 1)
+      : excerpt(text, EXCERPT);
     truncated[key] = {
       shown: tail ? 'end' : 'start',
       characters: String(result[key]).length,
@@ -328,7 +319,7 @@ export function compactIssue(issue, now = Date.now()) {
       cut++;
       return {
         ...row,
-        text: row.text.slice(0, boundary(row.text, COMMENT_EXCERPT)),
+        text: excerpt(row.text, COMMENT_EXCERPT),
         total_characters: row.text.length
       };
     });
@@ -341,8 +332,11 @@ export function compactIssue(issue, now = Date.now()) {
   }
   if (Object.keys(truncated).length) {
     result.truncated = truncated;
-    result.read_more =
-      'Pass section with a name from truncated to page through its full text, or view "full" for everything.';
+    result.read_more = Object.keys(truncated).some(
+      (key) => key !== 'dependencies'
+    )
+      ? 'Pass section with a shortened text field or comments to page through it. Use view "full" for all dependencies and fields.'
+      : 'Use view "full" to read all dependencies.';
   }
   const omitted = Object.keys(issue).filter(
     (key) =>
@@ -378,28 +372,43 @@ export function sectionPage(issue, section, cursor, refuse) {
     if (cursor && !start) throw restart();
     const comments = [];
     let size = 0;
-    for (const comment of all.slice(start)) {
+    for (let i = start; i < all.length; i++) {
+      const comment = all[i];
       size += String(comment.text ?? '').length;
       if (comments.length && size > SECTION_PAGE) break;
       comments.push(commentRow(comment));
     }
     const more = start + comments.length < all.length;
+    const next = comments.at(-1)?.id;
+    if (
+      more &&
+      (typeof next !== 'string' ||
+        !next ||
+        next.length > 255 ||
+        all.findIndex((comment) => comment.id === next) !==
+          start + comments.length - 1)
+    )
+      throw refuse(
+        'Cannot page these comments. Use view "full" to read the history.'
+      );
     return {
       ...head,
       order: 'newest first',
       total: all.length,
       comments,
-      ...(more ? { next_cursor: comments.at(-1)?.id } : {})
+      ...(more ? { next_cursor: next } : {})
     };
   }
   const text = typeof issue[section] === 'string' ? issue[section] : '';
   const version = digest(text);
-  const [offset, seen] = cursor?.split('.') ?? ['0', version];
+  const [offset, seen, extra] = cursor?.split('.') ?? ['0', version];
   const start = Number(offset);
   if (
     !/^\d+$/.test(offset) ||
+    extra !== undefined ||
     seen !== version ||
-    (cursor && start >= text.length)
+    boundary(text, start) !== start ||
+    (cursor && (start === 0 || start >= text.length))
   )
     throw restart();
   const end = Math.min(

@@ -132,3 +132,134 @@ test('partial reads distinguish unavailable, denied, empty and truncated results
   assert.equal(other.ready.count, 100);
   assert.equal(other.inbox.count, 0);
 });
+
+/** @param {{work?:object,inbox?:object,ready?:object}} pages */
+function report({ work, inbox, ready }) {
+  return activity(
+    async (path, params) =>
+      (path === '/ready' ? ready : params.type ? inbox : work) ?? { items: [] },
+    true,
+    () => 0
+  );
+}
+
+test('activity keeps task titles readable when the length cap crosses an emoji', async () => {
+  const prefix = 't'.repeat(159);
+  const items = [{ id: 'one', status: 'blocked', title: prefix + '🌎' }];
+  const result = await report({ work: { items }, ready: { items } });
+  assert.equal(result.work.blocked?.[0].title, prefix);
+  assert.equal(result.ready.items?.[0].title, prefix);
+});
+
+test('legacy headlines collapse whitespace before clipping at a character boundary', async () => {
+  const prefix = 't'.repeat(157);
+  const items = [
+    {
+      id: 'one',
+      status: 'open',
+      await_type: 'human',
+      description: 'A\n   ' + prefix + '🌎'
+    }
+  ];
+  const result = await report({ inbox: { items } });
+  assert.equal(result.inbox.items?.[0].headline, 'A ' + prefix);
+});
+
+test('an explicit last page distinguishes an exact fit from a possibly truncated report', async () => {
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    id: String(i),
+    status: 'open'
+  }));
+  const result = await report({
+    work: { items },
+    ready: { items, has_more: false }
+  });
+  assert.equal(result.ready.truncated, false);
+  assert.equal(result.work.truncated, true);
+});
+
+test('a continuation warns about unseen requests even if the visible gate page is empty', async () => {
+  const result = await report({
+    inbox: { items: [], has_more: false, next_cursor: 'next' }
+  });
+  assert.deepEqual(result.inbox, { truncated: true, count: 0, items: [] });
+});
+
+test('malformed ready data is isolated from successful work and gate summaries', async () => {
+  const result = await report({ ready: { items: [{ id: 'broken' }] } });
+  assert.deepEqual(result.ready, { unavailable: 'read_failed' });
+  assert.equal(result.inbox.count, 0);
+  assert.equal(result.work.counts?.current, 0);
+});
+
+test('work excludes gates and unrelated statuses before counting blocked and active tasks', async () => {
+  const items = [
+    { id: 'a', status: 'blocked', issue_type: 'gate' },
+    { id: 'b', status: 'in_progress', issue_type: 'gate' },
+    { id: 'c', status: 'closed' }
+  ];
+  const result = await report({ work: { items } });
+  assert.deepEqual(result.work.counts, {
+    current: 0,
+    expired: 0,
+    blocked: 0,
+    unleased: 0,
+    holders: 0
+  });
+});
+
+test('an active lease with no assignee counts as work without inventing a holder', async () => {
+  const items = [
+    {
+      id: 'a',
+      status: 'in_progress',
+      lease_expires_at: '1970-01-01T01:00:01+01:00'
+    }
+  ];
+  const result = await report({ work: { items } });
+  assert.equal(result.work.counts?.current, 1);
+  assert.deepEqual(result.work.holders, {});
+});
+
+test('expired work cannot inflate an active holder’s assignment list', async () => {
+  const row = { status: 'in_progress', assignee: 'agent' };
+  const items = [
+    { ...row, id: 'a', lease_expires_at: '1970-01-01T00:00:01Z' },
+    { ...row, id: 'b', lease_expires_at: '1969-12-31T23:59:59Z' },
+    { ...row, id: 'c', lease_expires_at: null }
+  ];
+  const result = await report({ work: { items } });
+  assert.deepEqual(result.work.holders, { agent: ['a'] });
+});
+
+test('only open human gates appear even when closed requests arrive alongside them', async () => {
+  const items = [
+    { id: 'a', status: 'closed', await_type: 'human' },
+    { id: 'b', status: 'open', await_type: 'human' }
+  ];
+  const result = await report({ inbox: { items } });
+  assert.deepEqual(
+    result.inbox.items?.map((g) => g.headline),
+    ['A decision is waiting.']
+  );
+});
+
+test('opting into parked work through label_any still excludes epics from ready', async () => {
+  let ready;
+  await activity(
+    async (path, params) => {
+      if (path === '/ready') ready = params;
+      return { items: [] };
+    },
+    true,
+    () => 0,
+    { label_any: ['parked', 'ops'] }
+  );
+  assert.deepEqual(ready, {
+    sort: 'priority',
+    exclude_type: 'epic',
+    brief: 'true',
+    limit: 100,
+    label_any: ['parked', 'ops']
+  });
+});

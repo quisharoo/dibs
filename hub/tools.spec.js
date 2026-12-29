@@ -926,3 +926,18 @@ test('work__ready opts into brief rows without changing truncation or show', asy
     full[0]
   );
 });
+
+test('a long upstream refusal keeps a complete last character and drops the remaining detail', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'detail-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const token = join(directory, 'token');
+  await writeFile(token, 'internal');
+  const prefix = 'x'.repeat(299);
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ detail: prefix + '🌎extra' }, { status: 400 })
+  );
+  const gateway = createGateway(token, 'workspace', 1234);
+  await assert.rejects(invokeTool(gateway, 'show', 'agent', { id: 'hub-a' }), {
+    message: 'Beads returned HTTP 400: ' + prefix
+  });
+});
