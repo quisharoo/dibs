@@ -57,17 +57,19 @@ const store = z.record(z.string(), entry);
 export const machineOf = (actor) => (actor ?? '').split('/')[0];
 
 /**
- * Comments by others that this agent has neither been told of nor answered.
+ * Comments by others that this agent has not been told of. Its own later
+ * comment does not count as an answer: the two may have crossed. Only on a
+ * first look, with nothing delivered yet, is what came before it old.
  *
  * @param {Comment[]} comments
  * @param {(author: string) => boolean} mine
  * @param {string[]} seen - Comment ids already delivered.
- * @param {string} since - Oldest news when the agent has never commented.
+ * @param {string} since - Oldest news on a first look if it never commented.
  * @returns {Comment[]}
  */
 export function pendingReplies(comments, mine, seen, since) {
   const own = comments.filter((c) => mine(c.author)).map((c) => c.created_at);
-  const after = own.sort().at(-1) ?? (seen.length ? '' : since);
+  const after = seen.length ? '' : (own.sort().at(-1) ?? since);
   return comments.filter(
     (c) => !mine(c.author) && !seen.includes(c.id) && c.created_at >= after
   );

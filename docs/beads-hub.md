@@ -945,7 +945,9 @@ waits for the answer. If the webhook fails for 10 minutes, the job says so in
 the bead's notes and keeps trying.
 
 `dibs pickup` applies the same rule and limit for an agent that checks from its
-own machine. A running session uses `dibs wait <id> --reply` instead.
+own machine. That machine must stay awake: nothing is checked while it is
+paused, and the hub does not report the gap. A running session uses
+`dibs wait <id> --reply` instead.
 
 An agent with a command line but no webhook, such as Claude Code on a Linux
 server, starts from cron on its own machine: see `dibs pickup --help`. A chat
