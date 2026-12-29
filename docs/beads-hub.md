@@ -404,6 +404,7 @@ One-time setup on the hub:
    each app shows when you add the connector. For example ChatGPT uses
    `https://chatgpt.com/connector_platform_oauth_redirect` and Claude
    `https://claude.ai/api/mcp/auth_callback`; copy the one your app displays.
+   The owner page shows **Add to Claude** only once Claude's is listed.
 2. Write a fresh signing secret to `oauth-signing-key` (mode 0600):
    `umask 077; openssl rand -hex 32 > ~/.config/beads-hub/oauth-signing-key`.
 3. Deploy (or restart `beads-hub-automation.service` after a deploy has already

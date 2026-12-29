@@ -13,7 +13,9 @@ stop and use a compatible workspace; a local trial will not connect your list.
 
 1. On the owner page, choose **Manage → Connect a workspace → Copy MCP
    address**. If the card is missing,
-   [enable OAuth on the hub](beads-hub.md#chatgpt-and-claude).
+   [enable OAuth on the hub](beads-hub.md#chatgpt-and-claude). For Claude,
+   choose **Add to Claude** instead, confirm the form it fills in and go to
+   step 3.
 2. In your app's connector or plugin settings, add **Dibs** as a remote MCP
    server with that address and OAuth. Use automatic registration. The app must
    be able to reach the server. No CLI, GitHub directory or machine token is
