@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { agentInvite, inviteScript, inviteScriptHash } from './admin.js';
 import { assertInlineAllowed } from './csp-fixture.js';
-import { enrollment, listenPrivate } from './enroll.js';
+import { claudeLink, enrollment, listenPrivate } from './enroll.js';
 import { formScriptHash, inboxScriptHash } from './feedback.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
 
@@ -138,7 +138,11 @@ test('the owner page copies an agent invite that grants nothing by itself', asyn
   const host = 'hub.owner.test';
   const owner = 'operator@example.test';
   const origin = 'https://' + host + ':10000';
-  const app = enrollment(privateApp, dir, 'fixture', { host, owner });
+  const app = enrollment(privateApp, dir, 'fixture', {
+    host,
+    owner,
+    redirect_uris: ['https://claude.ai/api/mcp/auth_callback']
+  });
   const server = createGatewayServer(app).listen(0, LOOPBACK);
   await once(server, 'listening');
   const addr = server.address();
@@ -240,6 +244,22 @@ test('the owner page copies an agent invite that grants nothing by itself', asyn
   assert.ok(
     connected.content.includes('id="connector">https://hub.owner.test/mcp</p>')
   );
+  const button = /<a [^>]*href="([^"]*)"[^>]*>Add to Claude<\/a>/.exec(
+    connected.content
+  );
+  assert(button);
+  // Claude must not be told which owner page the person came from.
+  assert.match(button[0], /rel="noopener noreferrer"/);
+  const form = new URL(button[1].replaceAll('&amp;', '&'));
+  assert.equal(
+    form.origin + form.pathname,
+    'https://claude.ai/customize/connectors'
+  );
+  assert.deepEqual(Object.fromEntries(form.searchParams), {
+    modal: 'add-custom-connector',
+    connectorName: 'Dibs',
+    connectorUrl: 'https://hub.owner.test/mcp'
+  });
   assert.ok(
     connected.content.indexOf('Connect a workspace') <
       connected.content.indexOf('Invite an agent')
@@ -294,4 +314,21 @@ test('the invite names a private CA without carrying it', () => {
   assert.ok(!invite.includes('BEGIN CERTIFICATE'));
   assert.doesNotMatch(invite, /[a-f0-9]{12,}/i);
   assert.ok(!agentInvite('hub.owner.lan').includes('cacert'));
+});
+
+test('Add to Claude is offered only where Claude can finish connecting', () => {
+  const address = 'https://hub.owner.test/mcp';
+  const claude = ['https://claude.ai/api/mcp/auth_callback'];
+  assert.ok(claudeLink({ redirect_uris: claude }, address));
+  for (const [why, config] of Object.entries({
+    'OAuth is off': {},
+    'only another app may call back': {
+      redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect']
+    },
+    'a lookalike host is not Claude': {
+      redirect_uris: ['https://claude.ai.example.test/callback']
+    },
+    'chat apps refuse a private CA': { redirect_uris: claude, private_ca: true }
+  }))
+    assert.equal(claudeLink(config, address), undefined, why);
 });

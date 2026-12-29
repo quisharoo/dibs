@@ -96,12 +96,14 @@ const privateCa = z.boolean().optional();
  * also caps all waiting requests at 256, so this never raises that.
  */
 const pendingPerNetwork = z.number().int().min(1).max(256).optional();
+const redirectUris = z.array(z.string()).optional();
 const settings = z.union([
   z.object({
     host: hostName,
     owner: z.string().min(1),
     approval: z.literal('tailscale').optional(),
     private_ca: privateCa,
+    redirect_uris: redirectUris,
     pending_per_network: pendingPerNetwork
   }),
   z.object({
@@ -109,6 +111,7 @@ const settings = z.union([
     approval: z.literal('owner-key'),
     owner_key_sha256: z.string().regex(/^[a-f0-9]{64}$/),
     private_ca: privateCa,
+    redirect_uris: redirectUris,
     pending_per_network: pendingPerNetwork
   })
 ]);
@@ -121,6 +124,32 @@ const settings = z.union([
  */
 export function approvalMode(config) {
   return settings.parse(config).approval ?? 'tailscale';
+}
+/**
+ * A link to Claude's custom connector form, filled in for this hub. The person
+ * still confirms it there and the owner still approves here.
+ * Undefined when Claude could not finish connecting: its callback is not in
+ * redirect_uris, or its servers would refuse a private CA.
+ *
+ * Format: https://claude.com/docs/connectors/building/directory-vs-custom.
+ *
+ * @param {{private_ca?:boolean,redirect_uris?:string[]}} config
+ * @param {string} connector - The MCP address.
+ */
+export function claudeLink({ private_ca, redirect_uris = [] }, connector) {
+  const claude = redirect_uris.some((uri) =>
+    ['https://claude.ai', 'https://claude.com'].includes(
+      URL.parse(uri)?.origin ?? ''
+    )
+  );
+  if (private_ca || !claude) return undefined;
+  const link = new URL('https://claude.ai/customize/connectors');
+  link.search = new URLSearchParams({
+    modal: 'add-custom-connector',
+    connectorName: 'Dibs',
+    connectorUrl: connector
+  }).toString();
+  return link.href;
 }
 const SESSION = '__Host-beads-admin';
 const SESSION_MS = 12 * 3600000;
@@ -689,9 +718,11 @@ export function enrollment(
   const origin = ownerOrigin(host);
   // A Tailscale hub's /join reaches agents off the tailnet only through the
   // public CLI install; a proxy hub always serves it on 443.
+  const connector = 'https://' + host + '/mcp';
   const invite = {
     text: agentInvite(host, parsed.private_ca === true),
-    connector: 'https://' + host + '/mcp',
+    connector,
+    claude: claudeLink(parsed, connector),
     note:
       mode === 'tailscale'
         ? 'Agents off your tailnet can open the link only while port 443 serves the public CLI install (runbook: Optional public CLI installation).'

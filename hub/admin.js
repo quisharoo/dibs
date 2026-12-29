@@ -322,7 +322,7 @@ export function administration(
    * @param {import('express').Request} req
    * @param {import('express').Response} res
    * @param {(res:import('express').Response)=>void} [signOutAll] - Owner-key hubs only.
-   * @param {{text:string,note?:string,connector?:string}} [invite] - The agent invite, from
+   * @param {{text:string,note?:string,connector?:string,claude?:string}} [invite] - The agent invite, from
    * agentInvite. The page then needs inviteScriptHash in its CSP.
    * @param {string} [person]
    * @param {boolean} [member] - May only review pending connections.
@@ -530,7 +530,7 @@ export function administration(
       .join('');
     const connection =
       oauth && invite?.connector
-        ? `<details class="card"><summary><h2>Connect a workspace</h2></summary><p>Add Dibs once in your app’s MCP settings. Choose OAuth with automatic registration.</p><p class="ask" id="connector">${html(invite.connector)}</p><button id="connector-copy" type="button">Copy MCP address</button><p id="connector-status" role="status"></p><p>Match the code in Inbox and approve only the tools your agents need. New sessions can reuse that connection. Revoke it under Saved access.</p></details>`
+        ? `<details class="card"><summary><h2>Connect a workspace</h2></summary>${invite.claude ? `<p>Using Claude? This opens its connector form with Dibs filled in.</p><p><a class="btn go" href="${html(invite.claude)}" target="_blank" rel="noopener noreferrer">Add to Claude</a></p><p>For any other app, add Dibs once in its MCP settings. Choose OAuth with automatic registration.</p>` : '<p>Add Dibs once in your app’s MCP settings. Choose OAuth with automatic registration.</p>'}<p class="ask" id="connector">${html(invite.connector)}</p><button id="connector-copy" type="button">Copy MCP address</button><p id="connector-status" role="status"></p><p>Match the code in Inbox and approve only the tools your agents need. New sessions can reuse that connection. Revoke it under Saved access.</p></details>`
         : '';
     const inviting = invite
       ? `<details class="card"><summary><h2>Invite an agent</h2></summary><p>Paste this to a new agent. It holds no key or token: you still match its code and approve it in Inbox.${invite.note ? ' ' + html(invite.note) : ''}</p><p class="ask" id="invite">${html(invite.text)}</p><button id="invite-copy" type="button">Copy invite for an agent</button><p id="invite-status" role="status"></p></details>`

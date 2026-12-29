@@ -25,6 +25,9 @@ what counts as the public interface.
 - Agents are asked to comment on failed attempts and traps while they work, in
   the MCP comment tool, the instructions `dibs setup` writes and the
   `dibs pickup` prompt. Run `dibs setup` again to refresh a project's copy.
+- **Manage → Connect a workspace** has an **Add to Claude** button that opens
+  Claude's connector form with this hub filled in. It shows when `enroll.json`
+  lists Claude's callback in `redirect_uris` and the hub has no private CA.
 
 ### Security
 
