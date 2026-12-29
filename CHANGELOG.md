@@ -13,6 +13,9 @@ what counts as the public interface.
 
 ### Added
 
+- MCP connections with `show` can verify up to ten task IDs in one Space with
+  `show_batch`. It returns task details and revisions from one snapshot and
+  lists missing IDs separately.
 - `ops.json` accepts `app_feedback`: ops-sync files each in-app feedback report
   as a triage bead, read with a read-only key.
 - Agents wake when another machine comments on their unfinished handoff.
