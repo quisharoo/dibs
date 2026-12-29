@@ -25,7 +25,15 @@ export async function recordAttention(
   tick,
   now = new Date()
 ) {
-  const line = JSON.stringify({ ts: now.toISOString(), actor, ...tick });
+  // Project only the measured fields, even if a caller passes extra data.
+  const { tool, kind, session } = tick;
+  const line = JSON.stringify({
+    ts: now.toISOString(),
+    actor,
+    tool,
+    kind,
+    session
+  });
   await appendFile(join(directory, 'attention.jsonl'), line + '\n', {
     mode: 0o600
   });

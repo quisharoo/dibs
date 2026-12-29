@@ -187,3 +187,75 @@ test('cached session access expires at the deadline without a registry edit', as
   assert.equal(await authenticate(file, key, true), undefined);
   assert.equal(await authenticate(file, key), undefined);
 });
+
+/** @param {import('node:test').TestContext} t
+ * @param {number} [maxEntries] */
+async function fixture(t, maxEntries = 2) {
+  const dir = await mkdtemp(join(tmpdir(), 'cache-'));
+  const files = ['one', 'two', 'three'].map((name) => join(dir, name));
+  await Promise.all(files.map((file) => writeFile(file, '{}')));
+  const cache = createFileCache((text) => JSON.parse(text), { maxEntries });
+  t.after(async () => {
+    cache.clear();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return { cache, files };
+}
+
+test('cache capacity evicts the least recently read file, not the earliest loaded', async (t) => {
+  const {
+    cache,
+    files: [a, b, c]
+  } = await fixture(t);
+  const first = await cache.get(a),
+    second = await cache.get(b);
+  await cache.get(a);
+  await cache.get(c);
+  assert.equal(await cache.get(a), first);
+  assert.notEqual(await cache.get(b), second);
+});
+
+test('zero capacity disables caching even for an unchanged file', async (t) => {
+  const {
+    cache,
+    files: [file]
+  } = await fixture(t, 0);
+  assert.notEqual(await cache.get(file), await cache.get(file));
+});
+
+test('invalid cache sizes cannot silently remove the memory bound', () => {
+  for (const maxEntries of [NaN, Infinity, -1, 0.5])
+    assert.throws(() => createFileCache(String, { maxEntries }), RangeError);
+});
+
+test('a targeted eviction leaves other spaces cached', async (t) => {
+  const {
+    cache,
+    files: [a, b]
+  } = await fixture(t);
+  const before = await cache.get(a),
+    other = await cache.get(b);
+  cache.evict(a);
+  assert.notEqual(await cache.get(a), before);
+  assert.equal(await cache.get(b), other);
+});
+
+test('clearing a cache drops every parsed object and permits reuse', async (t) => {
+  const { cache, files } = await fixture(t, 3);
+  const before = await Promise.all(files.map(cache.get));
+  cache.clear();
+  for (const [i, file] of files.entries())
+    assert.notEqual(await cache.get(file), before[i]);
+});
+
+test('a malformed replacement never serves the old config and a repair needs no restart', async (t) => {
+  const {
+    cache,
+    files: [file]
+  } = await fixture(t);
+  await cache.get(file);
+  await writeFile(file, '{');
+  await assert.rejects(cache.get(file), SyntaxError);
+  await writeFile(file, '{"fixed":true}');
+  assert.deepEqual(await cache.get(file), { fixed: true });
+});
