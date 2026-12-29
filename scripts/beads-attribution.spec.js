@@ -494,6 +494,19 @@ console.log(JSON.stringify([process.pid, run(), run()]));
   assert.notEqual(one, named());
 });
 
+test('a pickup worker owns its heartbeat even when a longer-lived agent launched pickup', () => {
+  python(`
+owner, P = m["owner"], m["Process"]
+tree = {n: P(n, n - 1, "start", "S", name) for n, name in enumerate(
+    ["codex", "python3", "bash", "sh"], 40)}
+lines = lambda pids: {42: "bash worker.sh", 43: "sh -c dibs claim"}
+assert owner(43, tree, lines) == (tree[40], "codex")
+assert owner(43, tree, lines, pickup_pid="41") == (tree[42], None)
+tree[42] = P(42, 41, "start", "S", "claude")
+assert owner(43, tree, lines, pickup_pid="41") == (tree[42], "claude")
+`);
+});
+
 test('ties a claim to what launched a one-off shell, and warns when it must guess', () => {
   python(`
 owner, warning, P = m["owner"], m["claim_warning"], m["Process"]
@@ -1716,7 +1729,7 @@ test('pickup starts the agent only for waiting work, then blocks a task it canno
   const agent = join(home, 'agent');
   writeFileSync(
     agent,
-    '#!/bin/sh\ncat >> "$HOME/prompts"\nenv | grep "^BEADS_" >> "$HOME/leaked"\nexit 1\n',
+    '#!/bin/sh\n[ "$DIBS_PICKUP_PID" = "$PPID" ] || exit 2\ncat >> "$HOME/prompts"\nenv | grep "^BEADS_" >> "$HOME/leaked"\nexit 1\n',
     { mode: 0o755 }
   );
   python(

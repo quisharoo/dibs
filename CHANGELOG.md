@@ -34,6 +34,8 @@ what counts as the public interface.
 
 ### Fixed
 
+- When an agent starts `dibs pickup`, a worker that exits no longer keeps
+  renewing its claim through the agent that started pickup.
 - An owner answer now commits together with all linked task updates. A conflict
   leaves the question open for a retry. Long answers are saved in full on the
   gate even when no task receives a note.
