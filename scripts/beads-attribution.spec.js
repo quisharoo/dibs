@@ -1607,6 +1607,44 @@ exit 3
   assert.equal(result.stderr, 'warning\n');
 });
 
+test('planning shortcuts are discoverable without changing structured prime output', () => {
+  for (const command of [['prime'], ['--help'], ['help', 'query']]) {
+    const text = run(...command).join('\n');
+    assert.match(text, /dibs query .* OR /);
+    assert.match(text, /--brief --json/);
+    assert.match(text, /dibs show .* .*--json/);
+    assert.match(text, /--numbered/);
+  }
+  for (const flag of ['--hook-json', '--json', '--memories-only']) {
+    assert.deepEqual(run('prime', flag), ['prime', flag]);
+  }
+});
+
+test('numbered plans never guess existing child numbers or copy dispatch from a parent', () => {
+  python(`
+root = dict(key="a", id="ct-root", title="Plan", type="epic", labels=["dispatch"])
+child = dict(key="b", title="Reproduce", type="bug", labels=["app"])
+last = dict(key="c", title="Check", parent_key="a", deps=[dict(target="b", type="blocks")])
+plan = dict(labels=["repo:demo"],nodes=[root,child,last])
+m["number_plan"](plan)
+assert [n["id"] for n in plan["nodes"]]==["ct-root","ct-root.1","ct-root.2"]
+assert child["parent_key"]==last["parent_key"]=="a" and last["deps"][0]["target"]=="b"
+assert root["labels"]==["dispatch","repo:demo"] and child["labels"]==["app","repo:demo"]
+for fields in [dict(id="ct-other"), dict(parent_id="ct-old"), dict(parent_key="unknown"), dict(ID="ct-other")]:
+    try:
+        m["number_plan"](dict(nodes=[root,dict(key="d",title="More",**fields)]))
+    except ValueError:
+        continue
+    raise AssertionError("Never guess child numbers on an existing parent")
+for fields in [dict(Nodes=[]), dict(labels="dispatch"), dict(labels=[False])]:
+    try:
+        m["number_plan"](dict(nodes=[root], **fields))
+    except ValueError:
+        continue
+    raise AssertionError("Reject ambiguous or malformed plan fields before writing")
+`);
+});
+
 test('create help gives a retry-safe graph example before native help', () => {
   for (const args of [
     ['create', '--help'],
@@ -1642,7 +1680,11 @@ echo "Run 'bd gate --help' for details" >&2
 `,
     { mode: 0o755 }
   );
-  for (const args of [['gate', 'create'], ['gate', '--help'], ['help']]) {
+  for (const args of [
+    ['gate', 'create'],
+    ['gate', '--help'],
+    ['help', 'gate']
+  ]) {
     const result = spawnSync('python3', [script, fake, ...args], {
       env: { ...process.env, BEADS_HUB_MACHINE: 'test' },
       encoding: 'utf8'

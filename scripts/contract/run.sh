@@ -500,6 +500,29 @@ check 'graph preserves attribution and required fields' jq -e \
 check 'only unblocked graph tasks are ready' jq -e --arg ship "$ship" \
   'any(.[]; .id=="ct-plan42") and all(.[]; .id!=$ship)' <<< "$(bd ready --limit 100 --json)"
 check 'atomic graph retries and readiness' node "$here/road.mjs" "$work/config/gateway-token" "$project" "$core_port"
+
+# Native graph validation skips bug templates. Reject the entire plan, then
+# prove a retry, an ordinary follow-up and a blocked sibling keep the same IDs.
+cat > "$work/numbered.json" <<'JSON'
+{"labels":["repo:demo","ci"],"nodes":[
+  {"id":"ct-feedback","key":"p","type":"epic","title":"Faster lint","acceptance_criteria":"Ten cases pass"},
+  {"key":"a","title":"Cache results","acceptance_criteria":"Under 300ms"},
+  {"key":"b","type":"bug","title":"Reject stale results","acceptance_criteria":"Detect changes","deps":[{"type":"blocks","target":"a"}]}
+]}
+JSON
+refused 'check every template before filing a plan' 'Steps to Reproduce' bdh_session writer create --numbered --graph "$work/numbered.json"
+jq '.nodes[2].description="## Steps to Reproduce\nChange the inputs."' "$work/numbered.json" > "$work/fixed.json"
+numbered=$(bdh_session writer create --graph - --numbered --json < "$work/fixed.json")
+check 'one write after refusal creates the entire numbered plan' jq -e \
+  '.ids == {"p":"ct-feedback","a":"ct-feedback.1","b":"ct-feedback.2"}' <<< "$numbered"
+refused 'numbered plan retries cannot duplicate work' 'already exists' bdh_session writer create --graph "$work/fixed.json" --numbered
+check 'grouped show verifies parentage, labels, attribution and the blocker' jq -e \
+  'length == 3 and all(.[]; .metadata.created_via.machine == "ct" and (.labels | sort) == ["ci","repo:demo"])
+  and all(.[] | select(.id != "ct-feedback"); .parent == "ct-feedback")
+  and any(.[]; .id == "ct-feedback.2" and any(.dependencies[]; .id == "ct-feedback.1" and .dependency_type == "blocks"))' \
+  <<< "$(bdh_session writer show ct-feedback ct-feedback.1 ct-feedback.2 --json)"
+check 'ordinary children continue after planned children' jq -e '.id=="ct-feedback.3"' \
+  <<< "$(bdh_session writer create 'Next task' --parent ct-feedback -l repo:demo --acceptance 'Checked' --json)"
 check 'two MCP sessions cannot hold or renew the same task' node "$here/workspace.mjs" "$work/config/gateway-token" "$project" "$core_port"
 check "cloud reader authenticates, refuses redirects and honors withdrawal" bash "$here/cloud-read.sh" "$work" "$project" "$core_port"
 

@@ -90,6 +90,7 @@ update defer status`,
 route context config.list config.get memories.list memories.get memories.remember events.list events.watch stats.get ready.count issues.count issues.query issues.related issues.casMetadata issues.batchCreate issues.batchClose dependencies.list dependencies.count dependencies.tree dependencies.cycles dependencies.blocking blocked.list
 global actor cpu-profile database db directory dolt-auto-commit global ignore-schema-skew json mem-profile no-color quiet readonly sandbox verbose version
 activity json
+create numbered
 groom offset apply
 pickup label
 wait any reply timeout every

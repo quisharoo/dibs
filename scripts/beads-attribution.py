@@ -184,23 +184,83 @@ def identity(machine, env, process, ancestor_tool):
     return f"{machine}/{tool}/{label}", metadata
 
 
-GRAPH_HELP = """Create related tasks atomically with dibs create --graph plan.json --json.
+PLANNING_HELP = """Find related work: dibs query 'label=repo:demo AND status!=closed AND (title=lint OR description=knip)' --json
+Direct children: dibs list --parent ID --brief --json --limit 20 (text trees walk every descendant).
+Read together: dibs show ID1 ID2 --json
+New epic and tasks: dibs create --graph plan.json --numbered --json (example in dibs create --help).
+Give each task one outcome and a measurable acceptance criterion. Put shared context on the epic."""
+
+GRAPH_HELP = """Create related tasks atomically with dibs create --graph plan.json [--numbered].
+Add --json to return the IDs by key.
 Use a fresh explicit first node id with your space prefix, for example
 {"nodes":[{"key":"a","id":"demo-plan42","title":"Prepare","labels":["repo:demo"],"acceptance_criteria":"Prepared"},{"key":"b","title":"Ship","labels":["repo:demo"],"acceptance_criteria":"Shipped","deps":[{"target":"a","type":"blocks"}]}]}
 Invalid plans commit nothing. After an interrupted reply, show the first id.
 Retry the same plan with the same id. An existing id refuses the whole retry.
-Markdown --file is unavailable over Beads HTTP v0. Use --graph instead."""
+Markdown --file is unavailable over Beads HTTP v0. Use --graph instead.
+
+Add --numbered for a fresh root followed by direct children (.1, .2, ...).
+Use --graph - to read JSON from stdin. Plan labels apply to every node.
+{"labels":["repo:demo","ci"],"nodes":[{"key":"p","id":"demo-plan42","type":"epic","title":"Faster lint","acceptance_criteria":"All fixtures pass"},{"key":"a","title":"Cache ESLint","acceptance_criteria":"Median under 300ms"}]}
+Templates are checked before writing. Include ## Steps to Reproduce for bugs.
+For a child of an existing task use dibs create --parent ID so Beads allocates the next free number."""
 
 
-def create_graph(binary, args, index, metadata):
+def number_plan(plan):
+    """Only number children of a root created in this same atomic write."""
+    if any(key != key.lower() for key in plan):
+        raise ValueError("Use lowercase field names in numbered plans.")
+    root, *children = plan["nodes"]
+    shared = plan.pop("labels", [])
+    for node in plan["nodes"]:
+        # Native JSON decoding also accepts case variants. Never let a second
+        # spelling override the fields we number or validate.
+        if any(key != key.lower() for key in node):
+            raise ValueError("Use lowercase node field names in numbered plans.")
+        own = node.get("labels", [])
+        if (not isinstance(shared, list) or not isinstance(own, list)
+                or not all(isinstance(label, str) for label in own + shared)):
+            raise ValueError("Use an array of label strings.")
+        node["labels"] = list(dict.fromkeys(own + shared))
+    for index, child in enumerate(children, 1):
+        if ("id" in child or "parent_id" in child or "parent" in child
+                or child.get("parent_key", root["key"]) != root["key"]):
+            raise ValueError("--numbered assigns each child id and parent. Use --graph alone for other layouts.")
+        child["id"] = f'{root["id"]}.{index}'
+        child["parent_key"] = root["key"]
+
+
+def validate_templates(binary, nodes):
+    # Native graph validation skips the single-create templates. Ask the same
+    # binary with the same configuration. No parent lookups or write requests.
+    from concurrent.futures import ThreadPoolExecutor
+
+    def preview(node):
+        return subprocess.run([
+            binary, "create", "--dry-run", "--validate", "--json",
+            "--title=" + node["title"], "--type=" + node.get("type", "task"),
+            "--description=" + node.get("description", ""),
+            "--acceptance=" + node.get("acceptance_criteria", ""),
+        ], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        errors = [f'{node["key"]}: {result.stderr.strip() or result.stdout.strip()}'
+                  for node, result in zip(nodes, pool.map(preview, nodes)) if result.returncode]
+    if errors:
+        raise ValueError("\n".join(errors))
+
+
+def create_graph(binary, args, index, metadata, numbered=False):
     # Native graph mode rejects top-level --metadata. Carry attribution on
     # every node while leaving validation and the transaction to Beads.
     flag, equals, path = args[index].partition("=")
     if not equals:
         path = args[index + 1]
-    plan = json.loads(Path(path).read_bytes())
+    plan = json.load(sys.stdin) if path == "-" else json.loads(Path(path).read_bytes())
     if not plan["nodes"][0].get("id", "").strip():
         raise ValueError("Set a stable first node id for safe retries. See dibs create --help.")
+    if numbered:
+        number_plan(plan)
+        validate_templates(binary, plan["nodes"])
     for node in plan["nodes"]:
         node.setdefault("metadata", {})["created_via"] = metadata
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as staged:
@@ -210,6 +270,8 @@ def create_graph(binary, args, index, metadata):
             args[index] = flag + "=" + staged.name
         else:
             args[index + 1] = staged.name
+        if numbered:
+            args.remove("--numbered")
         return subprocess.run([binary, *args]).returncode
 
 
@@ -1585,6 +1647,8 @@ def main(machine, binary, args):
     if args and args[0] in ENDS_CLAIM and os.environ.get("BEADS_DIR"):
         return end_claims(binary, args)
     flags = args[:args.index("--")] if "--" in args else args
+    if args in (["prime"], ["--help"], ["-h"], ["help"], ["help", "query"], ["query", "--help"]):
+        print(PLANNING_HELP, flush=True)
     if args[:1] in (["gate"], ["help"]) or any(arg in ("-h", "--help") for arg in flags):
         if args[:1] in (["create"], ["new"]) or args[:2] in (["help", "create"], ["help", "new"]):
             print(GRAPH_HELP, flush=True)
@@ -1598,7 +1662,7 @@ def main(machine, binary, args):
         for index, flag in enumerate(flags):
             if flag.partition("=")[0] == "--graph":
                 try:
-                    return create_graph(binary, args, index, metadata)
+                    return create_graph(binary, args, index, metadata, "--numbered" in flags)
                 except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError) as error:
                     print(f"Invalid graph: {error}", file=sys.stderr)
                     return 2

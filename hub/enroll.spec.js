@@ -617,7 +617,10 @@ esac
       encoding: 'utf8'
     });
     assert.equal(help.status, 0, help.stderr);
-    assert.match(help.stdout, /^dibs --space NAME COMMAND .*\n\nnative-help$/m);
+    assert.match(
+      help.stdout,
+      /^dibs --space NAME COMMAND .*\n\nFind related work: dibs query .*\n[\s\S]*--numbered[\s\S]*\nnative-help$/m
+    );
   }
   // Every work-queue command is refused in a space, read from the wrapper's
   // one list of them.
