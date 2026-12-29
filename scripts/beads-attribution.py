@@ -820,7 +820,7 @@ def tasks_prompt(label, ids):
             "dibs update <id> --claim, do only what it asks, record the result with "
             'dibs comments add <id> "<result>", then close it with dibs close <id> --reason "<outcome>". '
             "Run each command on its own, never chained with ; or &&: a strict permission list blocks the whole line. "
-            "If a claim is refused, skip that task. If you cannot finish one, comment why and run "
+            "If a claim is refused, skip that task. If you cannot finish one, comment what you tried and why it failed, then run "
             "dibs unclaim <id>. Work only on these tasks.\n")
 
 
