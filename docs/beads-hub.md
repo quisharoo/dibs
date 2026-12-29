@@ -946,7 +946,8 @@ the bead's notes and keeps trying.
 
 `dibs pickup` applies the same rule and limit for an agent that checks from its
 own machine. That machine must stay awake: nothing is checked while it is
-paused, and the hub does not report the gap. A running session uses
+paused. If it stops for over an hour while another machine's comment waits, this
+job says so once in the bead's notes. A running session uses
 `dibs wait <id> --reply` instead.
 
 An agent with a command line but no webhook, such as Claude Code on a Linux

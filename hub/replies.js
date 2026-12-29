@@ -12,6 +12,9 @@ export const FIRST_LOOK_MS = 24 * 60 * 60 * 1000;
 // Say on the bead that its agent cannot be reached, once it is not a blip.
 export const REPORT_MS = 10 * 60 * 1000;
 
+// Owner ruling 2026-12-29 (gate hub-7p4fj): then say so on the bead.
+export const WAITING_MS = 60 * 60 * 1000;
+
 const comment = z.object({
   id: z.string(),
   author: z.string(),
@@ -106,10 +109,92 @@ export const limitGate = (machine, id) => ({
  */
 
 /**
+ * @typedef {(method:string, path:string, body?:object) => Promise<unknown>} Request - Core call; throws when refused.
+ */
+
+/**
+ * Unfinished handoffs addressed to this agent or filed by its machine.
+ *
+ * @param {Request} request
+ * @param {Agent} agent
+ */
+async function unfinished(request, { label, machine }) {
+  const query = new URLSearchParams({
+    label_pattern: 'handoff-*',
+    limit: '1000'
+  });
+  for (const status of ['open', 'in_progress', 'blocked', 'deferred'])
+    query.append('status', status);
+  const found = list.parse(await request('GET', '/issues?' + query));
+  if (found.has_more) throw new Error('Over 1000 unfinished handoff beads');
+  return found.items.filter(
+    (i) => i.labels?.includes(label) || machineOf(i.created_by) === machine
+  );
+}
+
+/**
+ * @param {Request} request
+ * @param {string} id
+ */
+const read = async (request, id) =>
+  detail.parse(
+    await request(
+      'GET',
+      '/issues/' + encodeURIComponent(id) + '?include_comments=true'
+    )
+  );
+
+/**
+ * Say on a bead that a comment is waiting for an agent that has stopped
+ * running `dibs pickup`, once per stop. An agent that has checked since was
+ * told, so its silence is an answer and gets no note.
+ *
+ * @param {object} options
+ * @param {Request} options.request
+ * @param {Agent} options.agent
+ * @param {string} options.at - When it last checked.
+ * @param {Record<string, string>} options.noted - Bead to the `at` already noted. Changed in place.
+ * @param {() => number} options.now
+ */
+export async function noteWaiting({ request, agent, at, noted, now }) {
+  const checked = Date.parse(at);
+  if (now() - checked < WAITING_MS) return;
+  const ours = await unfinished(request, agent);
+  const ids = new Set(ours.map((i) => i.id));
+  for (const id in noted) if (!ids.has(id)) delete noted[id];
+  for (const { id, comment_count } of ours) {
+    if (!comment_count || noted[id] === at) continue;
+    const comments = (await read(request, id)).comments ?? [];
+    const own = comments.filter((c) => machineOf(c.author) === agent.machine);
+    const after = Math.max(
+      checked,
+      ...own.map((c) => Date.parse(c.created_at))
+    );
+    const waiting = comments.find((c) => {
+      const made = Date.parse(c.created_at);
+      return (
+        machineOf(c.author) !== agent.machine &&
+        made > after &&
+        now() - made >= WAITING_MS
+      );
+    });
+    if (!waiting) continue;
+    // A note, not a comment: a comment would itself wake the other agent.
+    await request('PATCH', '/issues/' + encodeURIComponent(id), {
+      actor: 'handoff-wake',
+      patch: {
+        append_notes: `A comment here from ${machineOf(waiting.author)} has waited over an hour for ${agent.machine}, which last checked Dibs at ${at.slice(0, 16).replace('T', ' ')} UTC.`
+      }
+    });
+    noted[id] = at;
+  }
+}
+
+/**
  * One pass for one agent.
  *
  * @param {object} options
- * @param {(method:string, path:string, body?:object) => Promise<unknown>} options.request - Core call; throws when refused.
+ * @param {Request} options.request
  * @param {Agent} options.agent
  * @param {Store} options.state - Changed in place.
  * @param {(replies: Reply[]) => Promise<string|null>} options.deliver - Why it failed, or null.
@@ -123,17 +208,7 @@ export async function wakeForReplies({
   deliver,
   now
 }) {
-  const query = new URLSearchParams({
-    label_pattern: 'handoff-*',
-    limit: '1000'
-  });
-  for (const status of ['open', 'in_progress', 'blocked', 'deferred'])
-    query.append('status', status);
-  const found = list.parse(await request('GET', '/issues?' + query));
-  if (found.has_more) throw new Error('Over 1000 unfinished handoff beads');
-  const ours = found.items.filter(
-    (i) => i.labels?.includes(label) || machineOf(i.created_by) === machine
-  );
+  const ours = await unfinished(request, { label, machine });
   const ids = new Set(ours.map((i) => i.id));
   for (const id in state) if (!ids.has(id)) delete state[id];
 
@@ -144,10 +219,7 @@ export async function wakeForReplies({
   for (const { id, comment_count } of ours) {
     const count = comment_count ?? 0;
     if (count === (state[id]?.count ?? 0)) continue;
-    const at = '/issues/' + encodeURIComponent(id);
-    const bead = detail.parse(
-      await request('GET', at + '?include_comments=true')
-    );
+    const bead = await read(request, id);
     const comments = bead.comments ?? [];
     const known = (state[id] ??= { seen: [], count: 0, wakes: 0 });
     const pending = pendingReplies(comments, mine, known.seen, since);
@@ -236,6 +308,10 @@ export async function wakeForReplies({
       .parse(gate).id;
   }
 }
+
+/** @param {unknown} raw */
+export const readNoted = (raw) =>
+  z.record(z.string(), z.record(z.string(), z.string())).parse(raw ?? {});
 
 /** @param {unknown} raw */
 export const readStore = (raw) => z.record(z.string(), store).parse(raw ?? {});

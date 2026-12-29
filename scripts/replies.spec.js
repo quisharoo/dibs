@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { handoffWake } from '../hub/handoff-wake.js';
 import { parseGate, unlinkedReference } from '../hub/human-gate.js';
+import { recordPickup } from '../hub/pickups.js';
 import {
   FIRST_LOOK_MS,
   REPORT_MS,
@@ -203,4 +204,74 @@ test('a webhook that stays down is retried, reported once in notes and costs no 
   });
   assert.ok(!JSON.stringify(posts).includes('SECRET'));
   assert.equal(await run(), 0, 'told once');
+});
+
+test('a comment waiting on an agent that stopped checking is noted once, an ignored one never', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'waiting-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'gateway-token'), 'token\n');
+  await writeFile(
+    join(directory, 'handoff-wake.json'),
+    JSON.stringify({
+      targets: [{ label: 'handoff-hooked', url: 'https://hooked.test/wake' }]
+    })
+  );
+  const start = Date.parse(at(0));
+  let clock = start;
+  const poll = (/** @type {string} */ query) =>
+    recordPickup(directory, 'me', new URLSearchParams(query), clock);
+  const pickup = () => poll('label=handoff-me&unassigned=true&limit=0');
+  /** @type {string[]} */
+  const notes = [];
+  /** @type {typeof fetch} */
+  const send = async (url, init) => {
+    const u = new URL(String(url));
+    assert.equal(u.hostname, '127.0.0.1');
+    if (init?.method === 'PATCH') {
+      notes.push(JSON.parse(String(init.body)).patch.append_notes);
+      return Response.json({});
+    }
+    if (u.pathname.endsWith('/issues'))
+      return Response.json({
+        has_more: false,
+        items: u.searchParams.has('label_pattern')
+          ? [
+              {
+                id: 'hub-1',
+                status: 'open',
+                labels: ['handoff-me'],
+                comment_count: 2
+              }
+            ]
+          : []
+      });
+    return Response.json({
+      id: 'hub-1',
+      comments: [says('a', 'me/x/1', 1), says('b', 'you/x/1', 9)]
+    });
+  };
+  const run = () =>
+    handoffWake({
+      directory,
+      stateFile: join(directory, 'wake.json'),
+      send,
+      now: () => clock
+    });
+  await run();
+  await pickup();
+  clock = start + 60 * 60 * 1000;
+  await run();
+  assert.deepEqual(notes, [], 'not an hour yet');
+  clock += 10_000;
+  // Someone looking at the list is not the agent checking.
+  await poll('label=handoff-me');
+  await run();
+  await run();
+  assert.deepEqual(notes, [
+    'A comment here from you has waited over an hour for me, which last checked Dibs at 2026-01-02 00:00 UTC.'
+  ]);
+  await pickup();
+  clock += 5 * 60 * 60 * 1000;
+  await run();
+  assert.equal(notes.length, 1, 'checked since, so it was told');
 });

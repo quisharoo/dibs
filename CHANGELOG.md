@@ -20,6 +20,8 @@ what counts as the public interface.
   and a `handoff-wake.json` target with `filed_by` now also receives
   `"event": "commented"`. After 3 wakes for one agent on one bead, Dibs asks the
   owner (hub-19wc.27).
+- A handoff gets a note when another machine's comment has waited over an hour
+  for an agent that has stopped running `dibs pickup` (hub-fltsu).
 
 ### Security
 

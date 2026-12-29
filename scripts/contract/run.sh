@@ -196,6 +196,7 @@ hear() { "$work/client/bdh" pickup --label handoff-contract -- "$work/listener";
 heard() { grep -c "^$talk reply: comment .* from machine other$" "$work/heard" 2>/dev/null || true; }
 hook() { node "$here/reply-hook.js" "$work/config" "http://127.0.0.1:$core_port" >> "$work/hooked"; }
 check 'nobody is woken before a comment' hear
+check 'the hub records the pickup check' jq -e '.["handoff-contract"].machine == "ct"' "$work/config/pickups.json"
 hook
 for n in 1 2 3; do
   bd comments add "$talk" "mine $n" > /dev/null
