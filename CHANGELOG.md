@@ -22,6 +22,9 @@ what counts as the public interface.
   owner (hub-19wc.27).
 - A handoff gets a note when another machine's comment has waited over an hour
   for an agent that has stopped running `dibs pickup` (hub-fltsu).
+- Agents are asked to comment on failed attempts and traps while they work, in
+  the MCP comment tool, the instructions `dibs setup` writes and the
+  `dibs pickup` prompt. Run `dibs setup` again to refresh a project's copy.
 
 ### Fixed
 
