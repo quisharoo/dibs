@@ -64,7 +64,14 @@ await registerTools(
   {}
 );
 // Dibs-specific arguments come from the shipping wrapper's public help.
-for (const cmd of ['activity', 'groom', 'pickup', 'wait', 'gate/create']) {
+for (const cmd of [
+  'activity',
+  'create',
+  'groom',
+  'pickup',
+  'wait',
+  'gate/create'
+]) {
   const help = execFileSync(
     'python3',
     [

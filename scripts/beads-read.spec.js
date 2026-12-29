@@ -34,6 +34,9 @@ if args[0] == 'stale':
     if '--json' in args: print(json.dumps({'error':msg}))
     else: print(msg,file=sys.stderr)
     sys.exit(1)
+if mode == 'empty':
+    print('[]' if '--json' in args else 'No issues found.' if len(args) == 1 else "Issue 'test-1' has no children")
+    sys.exit(0)
 if mode == 'ages':
     rows = [dict(id='test-1',priority=1,status='closed',updated_at='2000-01-01T00:00:00Z'),
             dict(id='test-2',priority=2,status='open',updated_at='2099-01-01T00:00:00Z'),
@@ -157,6 +160,41 @@ test('both tree views show claim timing and expired leases without changing JSON
     assert.equal(raw.calls.length, 1);
     assert.equal(JSON.parse(raw.stdout).length, 3);
   }
+});
+
+test('empty native lists need no second lookup to add ages', () => {
+  for (const args of [
+    ['list'],
+    ['list', '--parent', 'test-1'],
+    ['children', 'test-1']
+  ]) {
+    const result = run(args, 'empty');
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [args]);
+    assert.equal(
+      result.stdout,
+      args.length === 1
+        ? 'No issues found.\n'
+        : "Issue 'test-1' has no children\n"
+    );
+  }
+});
+
+test('native trees keep their layout and limit while only the age lookup uses brief JSON', () => {
+  const args = ['list', '--parent', 'test-1', '--all', '--limit', '8'];
+  const tree = run(args, 'ages');
+  assert.equal(tree.status, 0, tree.stderr);
+  assert.deepEqual(tree.calls, [args, [...args, '--json', '--brief']]);
+  assert.match(
+    tree.stdout,
+    /├── ◐ test-3 P2 Lease.*claimed .*lease renewed .*EXPIRED/
+  );
+  const raw = [...args, '--json'];
+  assert.deepEqual(run(raw, 'ages').calls, [raw]);
+  assert.match(
+    run(['list', '--help'], 'native').stdout,
+    /--parent .*--brief --json/
+  );
 });
 
 test('hub list directs callers to the thread without silently dropping replies or fetching every issue', () => {

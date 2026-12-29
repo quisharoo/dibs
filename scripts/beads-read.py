@@ -98,8 +98,13 @@ def timing(row, now):
 
 def annotate(binary, args, output, result=None):
     # Keep native tree ordering, parent lines, truncation notices and colours.
+    if output == b"No issues found.\n" or re.fullmatch(rb"Issue '[^\n]+' has no children\n", output):
+        sys.stdout.buffer.write(output)
+        return 0
     if result is None:
-        result = subprocess.run([binary, *args, "--json"], capture_output=True)
+        # --brief retains lease fields and claim metadata. The children alias lacks it.
+        flags = ["--json", "--brief"] if args[0] == "list" else ["--json"]
+        result = subprocess.run([binary, *args, *flags], capture_output=True)
     if result.returncode:
         sys.stderr.buffer.write(result.stderr)
         return result.returncode
@@ -392,7 +397,7 @@ def recent_closed(binary, args):
     bounded = [*args, "--closed-after", cutoff.isoformat(timespec="seconds")]
     # Text output already needs JSON for age annotations. Probe one extra
     # row so native truncation notices stay correct at exactly N matches.
-    probe = bounded if "--json" in options else [*bounded, "--json", f"--limit={limit + 1}"]
+    probe = bounded if "--json" in options else [*bounded, "--json", "--brief", f"--limit={limit + 1}"]
     result = subprocess.run([binary, *probe], capture_output=True)
     if result.returncode:
         return bounded, result
@@ -421,6 +426,8 @@ def main(binary, args):
             print(hint, file=sys.stderr)
             return original.returncode
         if not original.returncode and args[1:] in (["--help"], ["-h"]):
+            print("For direct children use dibs list --parent ID --brief --json --limit N. "
+                  "The default text tree walks all descendants even with a limit.")
             print(hint, flush=True)
     if args[0] == "stale" and original.returncode:
         error = original.stderr.decode(errors="replace")

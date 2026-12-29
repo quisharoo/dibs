@@ -128,6 +128,10 @@ test('replaces upstream project hooks and preserves unrelated settings', (t) => 
   );
   assert.match(instructions, /work__start_session/);
   assert.match(instructions, /dibs ready/);
+  assert.match(
+    instructions,
+    /dibs query.*--brief --json.*create --graph - --numbered/
+  );
   assert.ok(
     instructions.includes(taskIdShape()),
     'HUB_GUIDANCE describes a task id in its own words. Repeat taskIdShape from hub/tools.js, the one definition (the setup script ships as a single file and cannot import it).'
