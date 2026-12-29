@@ -320,3 +320,157 @@ test('the inbox counts work separately from human gates and refuses partial tota
     /Incomplete/
   );
 });
+
+/** @param {import('node:test').TestContext} t
+ * @param {object[]} pages */
+async function listClaims(t, pages) {
+  const { send } = core({ 'GET issues': () => Response.json(pages.shift()) });
+  return heldClaims(await hub(t), 'project', 'http://core', send);
+}
+
+test('overlapping claim pages show a transferred task once with the latest holder', async (t) => {
+  const claims = await listClaims(t, [
+    { items: [abandoned], has_more: true, next_cursor: 'a' },
+    { items: [{ ...abandoned, assignee: 'new' }] }
+  ]);
+  assert.deepEqual(
+    claims.map((c) => c.holder),
+    ['new']
+  );
+});
+
+test('a later unassigned row removes an obsolete release action', async (t) => {
+  const claims = await listClaims(t, [
+    { items: [abandoned], has_more: true, next_cursor: 'a' },
+    { items: [{ ...abandoned, assignee: null }] }
+  ]);
+  assert.deepEqual(claims, []);
+});
+
+test('a closed task with a lingering assignee is never offered for release', async (t) => {
+  assert.deepEqual(
+    await listClaims(t, [{ items: [{ ...abandoned, status: 'closed' }] }]),
+    []
+  );
+});
+
+test('a whitespace holder cannot create a release action that always fails', async (t) => {
+  assert.deepEqual(
+    await listClaims(t, [{ items: [{ ...abandoned, assignee: '  ' }] }]),
+    []
+  );
+});
+
+test('a stalled claim scan reports incomplete results instead of repeating release controls', async (t) => {
+  const page = { items: [abandoned], has_more: true, next_cursor: 'one' };
+  await assert.rejects(listClaims(t, [page, page]), /Incomplete/);
+});
+
+test('a missing continuation cannot turn a partial scan into an empty claim list', async (t) => {
+  await assert.rejects(
+    listClaims(t, [{ items: [], has_more: true }]),
+    /Incomplete/
+  );
+});
+
+test('a verification PR is surfaced when no primary PR is recorded', async (t) => {
+  const [claim] = await listClaims(t, [
+    { items: [{ ...abandoned, metadata: { verify_pr: 123 } }] }
+  ]);
+  assert.equal(claim.pr, '123');
+});
+
+test('a blank progress title falls back to the task ID', async (t) => {
+  const { send } = core({
+    'GET issues': () =>
+      Response.json({
+        items: [{ ...abandoned, title: '  ', status: 'in_progress' }]
+      })
+  });
+  const result = await workUpdate(await hub(t), 'project', 'http://core', send);
+  assert.deepEqual(result.active, [abandoned.id]);
+});
+
+const choice = {
+  id: abandoned.id,
+  holder: abandoned.assignee,
+  updated: abandoned.updated_at
+};
+
+test('a wrong task snapshot cannot authorize a release even when holder and timestamp match', async (t) => {
+  const { send, calls } = core({
+    'GET issues/hub-aki': () =>
+      Response.json({ ...abandoned, id: 'hub-other', revision: 'r' })
+  });
+  assert.equal(
+    await releaseClaim(await hub(t), 'p', choice, 'http://core', send),
+    'moved'
+  );
+  assert.equal(calls.length, 1);
+});
+
+test('a missing revision fence stops the release before PATCH', async (t) => {
+  const { send, calls } = core({
+    'GET issues/hub-aki': () => Response.json({ ...abandoned, revision: '' })
+  });
+  await assert.rejects(
+    releaseClaim(await hub(t), 'p', choice, 'http://core', send),
+    /revision/
+  );
+  assert.equal(calls.length, 1);
+});
+
+test('an empty gateway token stops a release locally', async (t) => {
+  const directory = await hub(t);
+  await writeFile(join(directory, 'gateway-token'), '  \n');
+  const { send, calls } = core({});
+  await assert.rejects(
+    releaseClaim(directory, 'p', choice, 'http://core', send),
+    /token/
+  );
+  assert.equal(calls.length, 0);
+});
+
+test('a removed task reports missing without attempting to recreate it', async (t) => {
+  const { send, calls } = core({});
+  assert.equal(
+    await releaseClaim(await hub(t), 'p', choice, 'http://core', send),
+    'missing'
+  );
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ['GET']
+  );
+});
+
+test('a failed release write neither retries nor exposes core detail', async (t) => {
+  const { send, calls } = core({
+    'GET issues/hub-aki': () => Response.json({ ...abandoned, revision: 'r' }),
+    'PATCH issues/hub-aki': () =>
+      new Response('private failure', { status: 503 })
+  });
+  await assert.rejects(
+    releaseClaim(await hub(t), 'p', choice, 'http://core', send),
+    { message: 'Core refused the release: 503' }
+  );
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ['GET', 'PATCH']
+  );
+});
+
+test('a release reason cannot end with a broken character in the task notes', async (t) => {
+  const { send, calls } = core({
+    'GET issues/hub-aki': () => Response.json({ ...abandoned, revision: 'r' }),
+    'PATCH issues/hub-aki': () => Response.json({})
+  });
+  const prefix = 'x'.repeat(499);
+  await releaseClaim(
+    await hub(t),
+    'p',
+    { ...choice, reason: prefix + '🌎' },
+    'http://core',
+    send
+  );
+  assert.ok(calls[1].body.patch.append_notes.endsWith(': ' + prefix));
+});

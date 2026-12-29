@@ -9,29 +9,36 @@ const row = z.object({
   status: z.string(),
   metadata: z.record(z.string(), z.unknown()).optional()
 });
+const page = z.object({
+  items: z.array(row),
+  next_cursor: z.string().nullish(),
+  has_more: z.boolean().optional()
+});
+const snapshot = row.extend({ revision: z.string().min(1) });
 const actor = 'dibs-reminder';
 /** @param {Space} space
  * @param {string} key */
 async function entries({ gateway }, key) {
-  const all = [];
+  /** @type {Map<string,z.infer<typeof row>>} */
+  const all = new Map();
   let cursor;
   const seen = new Set();
   do {
-    const result = z
-      .object({ items: z.array(row), next_cursor: z.string().optional() })
-      .parse(
-        await gateway('list_items', actor, {
-          method: 'GET',
-          path: '/issues',
-          params: { limit: 100, status: 'open', has_metadata_key: key, cursor }
-        })
-      );
-    all.push(...result.items);
+    const result = page.parse(
+      await gateway('list_items', actor, {
+        method: 'GET',
+        path: '/issues',
+        params: { limit: 100, status: 'open', has_metadata_key: key, cursor }
+      })
+    );
+    // A rescheduled item can move between pages while we read.
+    for (const item of result.items) all.set(item.id, item);
     cursor = result.next_cursor;
+    if (result.has_more && !cursor) throw new Error('Incomplete reminder list');
     if (seen.has(cursor)) throw new Error('Repeated cursor');
     seen.add(cursor);
   } while (cursor);
-  return all;
+  return all.values();
 }
 /** @param {Space[]} spaces */
 export async function inbox(spaces) {
@@ -40,10 +47,18 @@ export async function inbox(spaces) {
     for (const item of await entries(space, delivered)) {
       const at = item.metadata?.[delivered];
       if (typeof at === 'string' && item.status === 'open')
-        messages.push(at + ' · ' + space.name + ' · ' + item.title);
+        messages.push({
+          time: Date.parse(at) || 0,
+          text: at + ' · ' + space.name + ' · ' + item.title
+        });
     }
   }
-  return messages.sort().reverse();
+  return messages
+    .sort(
+      (a, b) =>
+        b.time - a.time || (a.text < b.text ? 1 : a.text > b.text ? -1 : 0)
+    )
+    .map((message) => message.text);
 }
 // The versioned write moves a pending item into the shared inbox atomically.
 // A concurrent cancellation or another worker wins by changing the revision.
@@ -56,11 +71,9 @@ export async function deliver(space, now = Date.now()) {
     if (typeof when !== 'string' || !(Date.parse(when) <= now)) continue;
     try {
       const path = '/issues/' + item.id;
-      const current = row
-        .extend({ revision: z.string().min(1) })
-        .parse(
-          await space.gateway('list_items', actor, { method: 'GET', path })
-        );
+      const current = snapshot.parse(
+        await space.gateway('list_items', actor, { method: 'GET', path })
+      );
       if (
         current.id !== item.id ||
         current.status !== 'open' ||

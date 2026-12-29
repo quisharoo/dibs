@@ -26,6 +26,8 @@ function stamp(info) {
  */
 export function createFileCache(parse, options = {}) {
   const limit = options.maxEntries ?? MAX_ENTRIES;
+  if (!Number.isSafeInteger(limit) || limit < 0)
+    throw new RangeError('maxEntries must be a non-negative integer');
   /** @type {Map<string, {stamp: string, value: T, watcher?: import('node:fs').FSWatcher}>} */
   const entries = new Map();
 
@@ -46,6 +48,7 @@ export function createFileCache(parse, options = {}) {
    * @returns {Promise<T>}
    */
   async function get(file) {
+    if (!limit) return parse(await readFile(file, 'utf8'));
     let info;
     try {
       info = await stat(file, { bigint: true });
@@ -85,8 +88,12 @@ export function createFileCache(parse, options = {}) {
     /** @type {import('node:fs').FSWatcher | undefined} */
     let watcher;
     try {
-      watcher = watch(file, { persistent: false }, () => evict(file));
-      watcher.on('error', () => evict(file));
+      // A late event from a replaced watcher must not evict its successor.
+      const invalidate = () => {
+        if (entries.get(file)?.watcher === watcher) evict(file);
+      };
+      watcher = watch(file, { persistent: false }, invalidate);
+      watcher.on('error', invalidate);
     } catch {
       // Environments without fs.watch still revalidate via nanosecond stat().
     }

@@ -49,7 +49,16 @@ export const inviteScript =
     if(!action.start(button,'Copying…'))return;
     statusLine.textContent='';
     try{await navigator.clipboard.writeText(text.textContent);statusLine.textContent=done;}
-    catch{getSelection().selectAllChildren(text);statusLine.textContent='Copying was blocked. The text is selected. Copy it by hand.';}
+    catch{
+      statusLine.textContent='Copying was blocked. Select the text and copy it by hand.';
+      try{
+        const selection=window.getSelection();
+        if(selection){
+          selection.selectAllChildren(text);
+          statusLine.textContent='Copying was blocked. The text is selected. Copy it by hand.';
+        }
+      }catch{ /* Keep the manual steps when selection is unavailable. */ }
+    }
     finally{action.finish();}
   });
 }
@@ -119,6 +128,7 @@ function gateRow({ gate, group, reason, title: work }, open) {
   const more = ask?.details?.length
     ? `<details class="evidence"><summary>More details</summary>${ask.details.map((line) => `<p>${linked(line)}</p>`).join('')}</details>`
     : '';
+  const contextId = `question-${html(gate.id)}`;
   const choices =
     ask?.kind === 'decision'
       ? `<fieldset><legend class="sr">${html(title)}</legend>${ask.options
@@ -126,22 +136,24 @@ function gateRow({ gate, group, reason, title: work }, open) {
             (o, i) =>
               `<label class="option"><input type="radio" name="pick" value="${i}" required><span><strong>${html(o.label)}</strong>${o.recommended ? ' <span class="pill">Recommended</span>' : ''}<span class="outcome">${html(o.outcome)}${o.close ? ' This closes the waiting task unless a separate workflow handles it.' : ''}</span></span></label>`
           )
-          .join('')}</fieldset><button class="go block">Send answer</button>`
-      : `<button class="go block" name="pick" value="accept">${ask ? 'Mark done' : 'Accept recommendation'}</button>`;
+          .join(
+            ''
+          )}</fieldset><button class="go block" aria-describedby="${contextId}">Send answer</button>`
+      : `<button class="go block" name="pick" value="accept" aria-describedby="${contextId}">${ask ? 'Mark done' : 'Accept recommendation'}</button>`;
   const custom =
     ask?.kind === 'task' ? 'Mark done with a comment' : 'Write my own answer';
   const effect =
     ask?.kind === 'task'
       ? 'Mark done tells your agent to verify the result.'
       : 'Your answer is final. An agent or workflow can act on it.';
-  const actions = `<p class="note">${effect}</p><form method="post" class="choices">${fields}${choices}</form><details class="reply"><summary><span class="open-reply">${custom}</span><span class="close-reply">${ask?.kind === 'task' ? 'Back to Mark done' : 'Back to the choices'}</span></summary><form method="post">${fields}<label class="field">${ask?.kind === 'task' ? 'Comment' : 'Your answer'}<textarea rows="3" class="block" name="comment" required maxlength="2000"></textarea></label><button class="block" name="pick" value="comment">${ask?.kind === 'task' ? 'Mark done with comment' : 'Send written answer'}</button></form></details>`;
+  const actions = `<p class="note">${effect}</p><form method="post" class="choices">${fields}${choices}</form><details class="reply"><summary><span class="open-reply">${custom}</span><span class="close-reply">${ask?.kind === 'task' ? 'Back to Mark done' : 'Back to the choices'}</span></summary><form method="post">${fields}<label class="field">${ask?.kind === 'task' ? 'Comment' : 'Your answer'}<textarea rows="3" class="block" name="comment" aria-describedby="${contextId}" required maxlength="2000"></textarea></label><button class="block" name="pick" value="comment" aria-describedby="${contextId}">${ask?.kind === 'task' ? 'Mark done with comment' : 'Send written answer'}</button></form></details>`;
   const kind = ask?.kind === 'task' ? 'Task' : 'Decision';
   const label = reason ? `${kind} · ${html(reason)}` : kind;
   const impact =
     group === 'now' && work && work !== title
       ? `<span class="impact">Blocked work · ${html(work)}</span>`
       : '';
-  return `<li id="${html(gate.id)}"><details class="row request"${open ? ' open' : ''}><summary><span class="s">${label}</span><span class="t">${html(title)}</span>${impact}<span class="n" aria-hidden="true"></span></summary><div class="body">${context}${more}${actions}</div></details></li>`;
+  return `<li id="${html(gate.id)}"><details class="row request"${open ? ' open' : ''}><summary><span class="s">${label}</span><span class="t" id="${contextId}">${html(title)}</span>${impact}<span class="n" aria-hidden="true"></span></summary><div class="body">${context}${more}${actions}</div></details></li>`;
 }
 
 /** @param {string[]} lines */
@@ -156,7 +168,7 @@ function connections(waiting) {
   const rows = waiting
     .map(
       (e) =>
-        `<li><span class="dot${e.approved ? '' : ' wait'}" aria-hidden="true"></span><div class="grow">${e.approved ? `<p class="title">${html(e.actor)}</p>` : `<a class="title" href="/approve/${html(e.id)}">${html(e.actor)}</a>`}<p class="meta">${html(e.kind)} · code <code>${html(e.code)}</code></p></div><div class="side">${e.approved ? '' : `<a class="btn go small" href="/approve/${html(e.id)}">Review</a>`}<form method="post"><input type="hidden" name="id" value="${html(e.id)}"><button class="textbtn small" name="action" value="deny">${e.approved ? 'Cancel' : 'Deny'}</button></form></div></li>`
+        `<li><span class="dot${e.approved ? '' : ' wait'}" aria-hidden="true"></span><div class="grow">${e.approved ? `<p class="title">${html(e.actor)}</p>` : `<a class="title" href="/approve/${html(e.id)}">${html(e.actor)}</a>`}<p class="meta">${html(e.kind)} · code <code>${html(e.code)}</code></p></div><div class="side">${e.approved ? '' : `<a class="btn go small" href="/approve/${html(e.id)}" aria-label="Review ${html(e.actor)} · ${html(e.code)}">Review</a>`}<form method="post"><input type="hidden" name="id" value="${html(e.id)}"><button class="textbtn small" name="action" value="deny" aria-label="${e.approved ? 'Cancel' : 'Deny'} ${html(e.actor)} · ${html(e.code)}">${e.approved ? 'Cancel' : 'Deny'}</button></form></div></li>`
     )
     .join('');
   return `${waiting[0]?.approved ? '' : '<p class="meta">Match the code on the requesting device before you approve.</p>'}<ul class="rows">${rows}</ul>`;
@@ -492,7 +504,7 @@ export function administration(
         list
           .map(
             (c) =>
-              `<details class="row"><summary><span class="t"><span class="dot wait" aria-hidden="true"></span>${html(c.id)}</span><span class="s">${html(c.holder)} · claimed ${html(ago(c.started))}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body"><p class="meta">${html(c.title)}</p><p class="meta">Status ${html(c.status)} · lease ${c.heartbeat ? 'renewed ' + html(ago(c.heartbeat)) : 'none'} · last change ${html(ago(c.updated))}</p>${c.dispatched ? '<p class="meta">Dispatched work goes straight back to the queue and may be picked up again at once.</p>' : ''}${c.pr ? `<p class="meta">Names PR ${html(c.pr)}, which can still merge itself after a release.</p>` : ''}<form method="post" data-pending="Releasing…"><input type="hidden" name="id" value="${html(c.id)}"><input type="hidden" name="holder" value="${html(c.holder)}"><input type="hidden" name="updated" value="${html(c.updated ?? '')}"><label class="field">Why (saved in the notes) <input name="reason" maxlength="500" placeholder="abandoned"></label><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Release ${html(c.holder)}'s claim on ${html(c.id)}</label><button class="textbtn small" name="action" value="release">Release claim</button></form></div></details>`
+              `<details class="row"><summary><span class="t"><span class="dot wait" aria-hidden="true"></span>${html(c.id)}</span><span class="s">${html(c.holder)} · claimed ${html(ago(c.started))}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body"><p class="meta">${html(c.title)}</p><p class="meta">Status ${html(c.status)} · lease ${c.heartbeat ? 'renewed ' + html(ago(c.heartbeat)) : 'none'} · last change ${html(ago(c.updated))}</p>${c.dispatched ? '<p class="meta">Dispatched work goes straight back to the queue and may be picked up again at once.</p>' : ''}${c.pr ? `<p class="meta">Names PR ${html(c.pr)}, which can still merge itself after a release.</p>` : ''}<form method="post" data-pending="Releasing…"><input type="hidden" name="id" value="${html(c.id)}"><input type="hidden" name="holder" value="${html(c.holder)}"><input type="hidden" name="updated" value="${html(c.updated ?? '')}"><label class="field">Why (saved in the notes) <input name="reason" maxlength="500" placeholder="abandoned"></label><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Release ${html(c.holder)}'s claim on ${html(c.id)}</label><button class="textbtn small" name="action" value="release" aria-label="Release claim on ${html(c.id)}">Release claim</button></form></div></details>`
           )
           .join('') || '<p class="meta">Nothing claimed</p>',
       () =>
@@ -525,7 +537,7 @@ export function administration(
           )
           .join('');
         const total = Object.values(grants).flat().length;
-        return `<details class="row"><summary><span class="t"><span class="dot" aria-hidden="true"></span>${html(actor)}</span><span class="s">${html(label ?? kind)} · ${count(total, 'tool')}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body">${approvedBy ? '<p>Approved by ' + html(approvedBy.join(' and ')) + '</p>' : ''}${scopes}<form method="post" data-pending="Revoking…"><input type="hidden" name="kind" value="${html(kind)}"><input type="hidden" name="actor" value="${html(actor)}"><input type="hidden" name="version" value="${html(version)}"><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Remove all access for ${html(actor)}</label><button class="textbtn small" name="action" value="revoke">Revoke access</button></form></div></details>`;
+        return `<details class="row"><summary><span class="t"><span class="dot" aria-hidden="true"></span>${html(actor)}</span><span class="s">${html(label ?? kind)} · ${count(total, 'tool')}</span><span class="more" aria-hidden="true">•••</span></summary><div class="body">${approvedBy ? '<p>Approved by ' + html(approvedBy.join(' and ')) + '</p>' : ''}${scopes}<form method="post" data-pending="Revoking…"><input type="hidden" name="kind" value="${html(kind)}"><input type="hidden" name="actor" value="${html(actor)}"><input type="hidden" name="version" value="${html(version)}"><label class="confirm"><input type="checkbox" required name="confirm" value="yes">Remove all access for ${html(actor)}</label><button class="textbtn small" name="action" value="revoke" aria-label="Revoke access for ${html(actor)} (${html(kind)})">Revoke access</button></form></div></details>`;
       })
       .join('');
     const connection =

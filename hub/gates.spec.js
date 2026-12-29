@@ -463,3 +463,95 @@ test('Calendar deadlines promote work without changing a question or assuming ag
   assert.match(calm, /Nothing urgent.*Up next.*routine.*Can wait.*polish/s);
   assert.doesNotMatch(calm, /caught up/);
 });
+
+const connection = {
+  actor: 'Desk & Phone',
+  kind: 'app',
+  code: 'abcd1234abcd',
+  id: 'pending'
+};
+function ownerControls() {
+  const admin = administration(
+    '/nonexistent',
+    {},
+    () => [
+      connection,
+      { ...connection, id: 'approved', code: '1234abcd1234', approved: true }
+    ],
+    () => false,
+    async () => [],
+    undefined,
+    async () => [
+      {
+        id: 'hub-a',
+        holder: 'desk',
+        title: 'Plant flowers',
+        status: 'open',
+        started: '',
+        dispatched: false
+      }
+    ]
+  );
+  admin.attach({
+    list: () => [
+      { kind: 'oauth', actor: 'desk', version: '1', grants: { work: ['show'] } }
+    ],
+    revoke: () => false
+  });
+  return admin;
+}
+
+test('Review links identify which device and match code the owner will inspect', async () => {
+  const body = await render(ownerControls());
+  assert.ok(
+    body.includes('aria-label="Review Desk &amp; Phone · abcd1234abcd"')
+  );
+  assert.ok(!body.includes('Review Desk &amp; Phone · 1234abcd1234'));
+});
+
+test('pending and approved requests from the same device have distinct deny and cancel labels', async () => {
+  const body = await render(ownerControls());
+  assert.ok(body.includes('aria-label="Deny Desk &amp; Phone · abcd1234abcd"'));
+  assert.ok(
+    body.includes('aria-label="Cancel Desk &amp; Phone · 1234abcd1234"')
+  );
+});
+
+test('release buttons identify the task in the accessible name', async () => {
+  const body = await render(ownerControls(), '/admin?view=manage');
+  assert.ok(body.includes('aria-label="Release claim on hub-a"'));
+});
+
+test('revocation buttons identify both the actor and grant kind', async () => {
+  const body = await render(ownerControls(), '/admin?view=manage');
+  assert.ok(body.includes('aria-label="Revoke access for desk (oauth)"'));
+});
+
+test('each written reply refers to its own question when several decisions are open', async () => {
+  const body = await page(async () =>
+    ['hub-a', 'hub-b'].map((id) => ({
+      id,
+      description: JSON.stringify(EXAMPLES[0])
+    }))
+  );
+  for (const id of ['hub-a', 'hub-b']) {
+    assert.ok(body.includes(`id="question-${id}">${EXAMPLES[0].question}`));
+    assert.ok(
+      body.includes(`name="comment" aria-describedby="question-${id}"`)
+    );
+    assert.ok(
+      body.includes(`value="comment" aria-describedby="question-${id}"`)
+    );
+  }
+});
+
+test('both task completion and decision submission announce the prompt they settle', async () => {
+  const body = await page(async () =>
+    EXAMPLES.map((example, i) => ({
+      id: 'hub-' + i,
+      description: JSON.stringify(example)
+    }))
+  );
+  assert.ok(body.includes('aria-describedby="question-hub-0">Send answer'));
+  assert.ok(body.includes('aria-describedby="question-hub-1">Mark done'));
+});

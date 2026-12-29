@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { inviteScript } from './admin.js';
 import { formScript } from './feedback.js';
 
 // Exercise the exact script served under the page hash. The form stands in
@@ -124,4 +125,90 @@ test('a preset ticks exactly its tools in its own space, and unmarks once change
   boxes[2].checked = true;
   document.dispatchEvent(new Event('change'));
   assert.deepEqual([read.pressed, work.pressed], ['false', 'false']);
+});
+
+/**
+ * Run the same CSP-hashed script as Manage, with the browser clipboard stubbed.
+ *
+ * @param {() => Promise<void>} write
+ * @param {() => unknown} selection */
+function clipboard(write, selection) {
+  const button = {
+    textContent: 'Copy',
+    setAttribute() {},
+    removeAttribute() {},
+    /** @param {string} name
+     * @param {()=>Promise<void>} fn */
+    addEventListener(name, fn) {
+      assert.equal(name, 'click');
+      copy = fn;
+    }
+  };
+  /** @type {() => Promise<void>} */
+  let copy = async () => {
+    throw Error('Copy action missing');
+  };
+  const status = { textContent: '' };
+  const text = { textContent: 'Invite' };
+  const elements = new Map(
+    /** @type {[string,object][]} */ ([
+      ['invite', text],
+      ['invite-copy', button],
+      ['invite-status', status]
+    ])
+  );
+  runInNewContext(inviteScript, {
+    document: Object.assign(new EventTarget(), {
+      body: { append() {} },
+      createElement: () => ({ setAttribute() {} }),
+      getElementById: elements.get.bind(elements)
+    }),
+    window: Object.assign(new EventTarget(), { getSelection: selection }),
+    navigator: { clipboard: { writeText: write } }
+  });
+  return { button, status, text, copy };
+}
+
+test('blocked clipboard access selects the invite for manual copying', async () => {
+  let selected;
+  const { copy, text, status } = clipboard(
+    async () => {
+      throw Error();
+    },
+    () => ({
+      selectAllChildren(/** @type {object} */ value) {
+        selected = value;
+      }
+    })
+  );
+  await copy();
+  assert.equal(selected, text);
+  assert.match(status.textContent, /text is selected/);
+});
+
+test('when selection is unavailable the fallback tells owners to select the text themselves', async () => {
+  const { copy, status } = clipboard(
+    async () => {
+      throw Error();
+    },
+    () => null
+  );
+  await copy();
+  assert.match(status.textContent, /Select the text/);
+});
+
+test('a selection failure releases the pending button so a clipboard retry can succeed', async () => {
+  let attempts = 0;
+  const { copy, button, status } = clipboard(
+    async () => {
+      if (!attempts++) throw Error();
+    },
+    () => {
+      throw Error();
+    }
+  );
+  await copy();
+  assert.equal(button.textContent, 'Copy');
+  await copy();
+  assert.match(status.textContent, /Copied/);
 });

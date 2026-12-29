@@ -14,7 +14,7 @@ import { assertInlineAllowed } from './csp-fixture.js';
 import { enrollment, listenPrivate } from './enroll.js';
 import { formScriptHash, inboxScriptHash } from './feedback.js';
 import { LOOPBACK, createGatewayApp, createGatewayServer } from './http.js';
-import { styleHash } from './page.js';
+import { layout, styleHash } from './page.js';
 import { passkeyScriptHash } from './passkey.js';
 
 /** @import { TestContext } from 'node:test' */
@@ -216,7 +216,7 @@ test('the approve page keeps the fields the approval reads, and deny posts to /a
   const admin = await call(owner, '/admin', { headers: session });
   assert.ok(
     admin.body.includes(
-      `<form method="post"><input type="hidden" name="id" value="${id}"><button class="textbtn small" name="action" value="deny">Deny</button></form>`
+      `<form method="post"><input type="hidden" name="id" value="${id}"><button class="textbtn small" name="action" value="deny" aria-label="Deny laptop-01 · ${digest.slice(0, 12)}">Deny</button></form>`
     )
   );
   assert.doesNotMatch(admin.body, /name="action" value="revoke"/);
@@ -360,4 +360,51 @@ test('Tailscale owner pages carry no passkey link or script', async (t) => {
   assert.deepEqual(assertInlineAllowed(approve.body, csp(approve)), [
     formScriptHash
   ]);
+});
+
+test('keyboard users can skip the owner navigation to a focusable main landmark', () => {
+  const body = layout({
+    title: 'Inbox',
+    body: 'Hello',
+    nav: { current: 'admin' }
+  });
+  assert.ok(
+    body.includes('<a class="skip" href="#content">Skip to content</a><header')
+  );
+  assert.ok(body.includes('<main id="content" tabindex="-1">Hello</main>'));
+});
+
+test('the primary navigation identifies the current page independently of inbox jumps', () => {
+  const body = layout({
+    title: 'Manage',
+    body: '',
+    nav: { current: 'manage' }
+  });
+  assert.ok(body.includes('<nav aria-label="Main">'));
+  assert.ok(body.includes('href="/admin?view=manage" aria-current="page"'));
+  assert.equal(body.split('aria-current=').length, 2);
+});
+
+test('a public page has no navigation into the private hub', () => {
+  const body = layout({ title: 'Waiting', body: '' });
+  assert.doesNotMatch(body, /<nav\b|<a\b/);
+});
+
+test('a member retains inbox navigation without the owner settings link', () => {
+  const body = layout({
+    title: 'Inbox',
+    body: '',
+    nav: { current: 'admin', member: true }
+  });
+  assert.ok(body.includes('href="/admin" aria-current="page"'));
+  assert.ok(!body.includes('view=manage'));
+});
+
+test('a client name containing markup stays inside the page title', () => {
+  const body = layout({ title: 'Connect </title> & "Desk"', body: '' });
+  assert.ok(
+    body.includes(
+      '<title>Connect &lt;/title&gt; &amp; &quot;Desk&quot; · Dibs</title>'
+    )
+  );
 });

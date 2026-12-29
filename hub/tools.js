@@ -29,6 +29,7 @@ import {
   settles
 } from './policy.js';
 import { UnknownProject, resolveFilters, resolveLabels } from './projects.js';
+import { excerpt } from './text.js';
 import {
   SECTIONS,
   briefPage,
@@ -257,7 +258,7 @@ export function createGateway(tokenFile, project_id, port, policyFile) {
         try {
           const body = await result.json();
           if (body && typeof body.detail === 'string')
-            detail = ': ' + body.detail.replace(/\s+/g, ' ').slice(0, 300);
+            detail = ': ' + excerpt(body.detail.replace(/\s+/g, ' '), 300);
         } catch {
           // No JSON body: keep the status alone.
         }

@@ -64,15 +64,13 @@ export function resolveProject(policy, input) {
   const labels = [
     ...new Set(projects.map(([label]) => current(policy, label)))
   ];
-  const close = labels.filter(
-    (label) => label.toLowerCase() === 'repo:' + name
-  );
+  const close = labels.find((label) => label.toLowerCase() === 'repo:' + name);
   throw new UnknownProject(
     `Repository ${repository} is not linked to a project in this space. ` +
-      (close.length
-        ? `Did you mean ${close[0]}? `
+      (close
+        ? `Did you mean ${close}? `
         : labels.length
-          ? `Linked projects: ${labels.slice(0, 20).join(', ')}. `
+          ? `Linked projects: ${labels.slice(0, 20).join(', ')}${labels.length > 20 ? ` and ${labels.length - 20} more` : ''}. `
           : '') +
       'Pass the project label itself, such as repo:myapp. The hub owner can link a repository with project_repos in the write policy.'
   );
@@ -89,7 +87,7 @@ export function resolveLabels(policy, labels) {
  * caller needs only one name for it.
  *
  * Core takes one any-of list. When a required project has former labels and the
- * caller also sent label_any, both cannot be expressed: the current label is
+ * caller also sent an independent label_any, both cannot be expressed: the current label is
  * required and `unmatched` names the former ones left out.
  *
  * @template {LabelFilters} T
@@ -98,23 +96,31 @@ export function resolveLabels(policy, labels) {
  * @returns {{filters: T, unmatched: string[]}}
  */
 export function resolveFilters(policy, filters) {
+  /** @type {Map<string,string[]>} */
+  const former = new Map();
+  if (filters.label || filters.label_any) {
+    for (const old of Object.keys(policy?.retired_labels ?? {})) {
+      const label = current(policy, old);
+      if (label === old) continue;
+      const aliases = former.get(label) ?? [];
+      aliases.push(old);
+      former.set(label, aliases);
+    }
+  }
   /** @param {string} label */
-  const names = (label) => [
-    label,
-    ...Object.keys(policy?.retired_labels ?? {}).filter(
-      (old) => old !== label && current(policy, old) === label
-    )
-  ];
+  const names = (label) => [label, ...(former.get(label) ?? [])];
   const result = { ...filters };
   /** @type {string[]} */
   const unmatched = [];
-  if (filters.label_any)
-    result.label_any = [
-      ...new Set(resolveLabels(policy, filters.label_any).flatMap(names))
-    ];
+  const labels = resolveLabels(policy, filters.label ?? []);
+  const any = resolveLabels(policy, filters.label_any ?? []);
+  if (filters.label_any) result.label_any = [...new Set(any.flatMap(names))];
   if (filters.label) {
     const required = [];
-    for (const label of resolveLabels(policy, filters.label)) {
+    for (const label of labels) {
+      // A single project in label_any already requires one of its names.
+      // Requiring the current name as well would exclude older tasks.
+      if (any.length === 1 && any[0] === label && former.has(label)) continue;
       const all = names(label);
       if (all.length === 1) required.push(label);
       else if (!result.label_any) result.label_any = all;

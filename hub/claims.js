@@ -5,6 +5,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { excerpt } from './text.js';
 
 /** The actor core records for a release from /admin. No machine is named so. */
 export const OWNER_RELEASE_ACTOR = 'owner/admin';
@@ -61,6 +62,7 @@ function client(directory, project, core, send) {
     const token = (
       await readFile(join(directory, 'gateway-token'), 'utf8')
     ).trim();
+    if (!token) throw new Error('Empty gateway token');
     return send(core + '/v0/beads/' + path, {
       method,
       body: body && JSON.stringify(body),
@@ -134,7 +136,7 @@ export async function workUpdate(
     items('closed')
   ]);
   return {
-    active: active.map((item) => item.title || item.id),
+    active: active.map((item) => (item.title?.trim() ? item.title : item.id)),
     closed: closed.length
   };
 }
@@ -156,8 +158,9 @@ export async function heldClaims(
   send = fetch
 ) {
   const call = client(directory, project, core, send);
-  /** @type {Claim[]} */
-  const claims = [];
+  /** @type {Map<string,Claim>} */
+  const claims = new Map();
+  const seen = new Set();
   let cursor = '';
   for (let i = 0; i < PAGES; i++) {
     const query = new URLSearchParams([
@@ -172,14 +175,25 @@ export async function heldClaims(
     if (!result.ok)
       throw new Error('Core refused the claim list: ' + result.status);
     const list = page.parse(await result.json());
-    for (const item of list.items)
-      if (item.assignee && item.issue_type !== 'gate') claims.push(claim(item));
-    if (!list.has_more || !list.next_cursor) break;
+    // A row may move between pages. Use only its latest observed holder.
+    for (const item of list.items) {
+      if (
+        item.assignee?.trim() &&
+        item.issue_type !== 'gate' &&
+        item.status !== 'closed'
+      )
+        claims.set(item.id, claim(item));
+      else claims.delete(item.id);
+    }
+    if (!list.has_more) break;
+    if (!list.next_cursor || seen.has(list.next_cursor))
+      throw new Error('Incomplete claim list');
+    seen.add(list.next_cursor);
     cursor = list.next_cursor;
   }
   const renewed = (/** @type {Claim} */ c) =>
     Date.parse(c.heartbeat ?? c.updated ?? c.started) || 0;
-  return claims.sort((a, b) => renewed(a) - renewed(b));
+  return [...claims.values()].sort((a, b) => renewed(a) - renewed(b));
 }
 
 /**
@@ -221,16 +235,17 @@ export async function releaseClaim(
   if (shown.status === 404) return 'missing';
   if (!shown.ok) throw new Error('Core refused the bead read: ' + shown.status);
   const current = row
-    .extend({ revision: z.string() })
+    .extend({ revision: z.string().min(1) })
     .parse(await shown.json());
   if (
+    current.id !== id ||
     current.assignee !== holder ||
     (current.updated_at ?? '') !== updated ||
     current.status === 'closed'
   )
     return 'moved';
   const reason =
-    (choice.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 500) ||
+    excerpt((choice.reason ?? '').replace(/\s+/g, ' ').trim(), 500) ||
     'abandoned';
   const released = await call(
     path,
