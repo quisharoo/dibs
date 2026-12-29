@@ -26,6 +26,11 @@ what counts as the public interface.
   the MCP comment tool, the instructions `dibs setup` writes and the
   `dibs pickup` prompt. Run `dibs setup` again to refresh a project's copy.
 
+### Fixed
+
+- ops-sync closes a bead whose PR merged even if its claim lapsed before the
+  next run. It used to stay open and look like unstarted work.
+
 ### Security
 
 - `"human_gate_close": "owner"` in `policy.json` leaves the owner page as the
