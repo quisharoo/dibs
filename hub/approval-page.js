@@ -1,5 +1,6 @@
 import { formScript } from './feedback.js';
 import { count, html, layout, matchCode, when } from './page.js';
+import { workPresets } from './tools.js';
 
 /** @typedef {{actor:string,kind:string,source:string,space?:string,created:number,digest:string}} Request */
 /** @typedef {{member?:boolean}} Nav */
@@ -73,6 +74,25 @@ function cliRows(tools, checked) {
 }
 
 /**
+ * Buttons that tick a usual set of tools in one space. They submit nothing,
+ * and stay hidden until the script that makes them work has run. Spaces
+ * without tasks to claim, such as shopping lists, have none.
+ *
+ * @param {string} field
+ * @param {string[]} offered
+ */
+function presets(field, offered) {
+  if (!offered.includes('claim')) return '';
+  const buttons = workPresets
+    .map(({ label, tools }) => {
+      const ticks = tools.filter((t) => offered.includes(t)).join(' ');
+      return `<button type="button" class="small" aria-pressed="false" data-preset="${html(ticks)}" data-field="${html(field)}">${html(label)}</button>`;
+    })
+    .join('');
+  return `<div class="presets" role="group" aria-label="Usual choices for ${html(field)}" hidden>${buttons}</div><p class="note">Pick a usual choice or tick tools yourself. Nothing is granted until you approve. <strong>create</strong> can also start unattended work if this hub’s dispatch policy allows it.</p>`;
+}
+
+/**
  * The page the owner approves a request on. Field names and values are the
  * ones the POST reads: `<space>=<tool>` checkboxes, and a separate deny form
  * that posts `id` and `action=deny` to /admin. `access=view` (the second
@@ -114,7 +134,7 @@ export function approvePage({
           const change = tools
             .filter((t) => !read(t))
             .map((t) => ({ value: t, label: t }));
-          return `${Object.keys(choices).length > 1 ? `<h2>${html(field)}</h2>` : ''}<div class="rows">${view.length ? row('Can view', false, field, view, checked) : ''}${change.length ? row('Can change', true, field, change, checked) : ''}</div>`;
+          return `${Object.keys(choices).length > 1 ? `<h2>${html(field)}</h2>` : ''}${presets(field, tools)}<div class="rows">${view.length ? row('Can view', false, field, view, checked) : ''}${change.length ? row('Can change', true, field, change, checked) : ''}</div>`;
         })
         .join('');
   const all = Object.values(choices).flat();

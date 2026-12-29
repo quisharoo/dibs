@@ -1303,3 +1303,10 @@ export async function registerTools(
 export const workTools = Object.keys(TOOLS);
 /** Work tools that change nothing. */
 export const workReadTools = ['list', 'show', 'ready'];
+const taskTools = [...workReadTools, 'claim', 'heartbeat', 'comment', 'close'];
+/** Starting points the owner can pick when approving an app for task work. */
+export const workPresets = [
+  { label: 'Read only', tools: workReadTools },
+  { label: 'Work on tasks', tools: taskTools },
+  { label: 'Work and hand off', tools: [...taskTools, 'create'] }
+];
