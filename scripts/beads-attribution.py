@@ -629,9 +629,12 @@ def duration(text):
 
 
 def pending_replies(comments, mine, seen, since):
-    """Comments by others that this agent has neither been told of nor answered."""
+    """Comments by others that this agent has not been told of.
+
+    Its own later comment does not count as an answer: the two may have crossed.
+    Only on a first look, with nothing delivered yet, is what came before it old."""
     own = [c["created_at"] for c in comments if mine(c["author"])]
-    after = max(own) if own else "" if seen else since
+    after = "" if seen else max(own, default=since)
     return [c for c in comments
             if not mine(c["author"]) and c["id"] not in seen and c["created_at"] >= after]
 
@@ -726,7 +729,7 @@ def wait(binary, args, sleep=time.sleep, clock=time.monotonic, out=sys.stdout):
     closed bead. Exits 0 when all (or with --any, one) closed, 8 on timeout,
     like `gh event listen`.
     With --reply it also exits 0 when someone else comments on one of them,
-    including a comment made since your own last one. It prints the comment id
+    including one that crossed with your own. It prints the comment id
     and machine: read it with dibs comments <id>. After 3 replies on a bead it
     asks the owner before waking you again."""
     ids, any_one, reply, timeout, every = [], False, False, 86400, 30

@@ -57,6 +57,13 @@ const cases = [
     ['b']
   ],
   [
+    'crossed with its own, which answered an earlier one',
+    [says('a', 'you/x/1', 1), says('b', 'you/x/1', 2), says('c', 'me/x/1', 3)],
+    ['a'],
+    at(0),
+    ['b']
+  ],
+  [
     'same second as its own',
     [says('b', 'you/x/1', 1), says('a', 'me/x/1', 1)],
     [],
