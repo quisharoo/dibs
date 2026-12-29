@@ -79,16 +79,15 @@ const digest = (value) =>
  * the title, a whole word or phrase in it, then any other substring.
  *
  * @param {Row} row
- * @param {string} q
+ * @param {string} wanted - Lowercase query.
  */
-function rank(row, q) {
-  const wanted = q.toLowerCase();
+function rank(row, wanted) {
   const title = String(row.title ?? '')
     .trim()
     .toLowerCase();
   if (String(row.id).toLowerCase() === wanted) return 0;
   if (title === wanted) return 1;
-  const word = /[\p{L}\p{N}_]/u;
+  const word = /[\p{L}\p{M}\p{N}_]/u;
   let whole = false;
   for (
     let at = title.indexOf(wanted);
@@ -97,7 +96,8 @@ function rank(row, q) {
   ) {
     // One code point each side, so an astral letter is not read as half.
     const before = [...title.slice(Math.max(0, at - 2), at)].at(-1) ?? '';
-    const after = [...title.slice(at + wanted.length).slice(0, 2)][0] ?? '';
+    const after =
+      [...title.slice(at + wanted.length, at + wanted.length + 2)][0] ?? '';
     if (word.test(before) || word.test(after)) continue;
     if (at === 0) return 2;
     whole = true;
@@ -139,15 +139,22 @@ export const isRankedCursor = (cursor) => !!cursor?.startsWith(RANKED);
  */
 function readCursor(cursor, filters) {
   try {
-    const [hash, ...key] = JSON.parse(
-      Buffer.from(cursor.slice(RANKED.length), 'base64url').toString('utf8')
-    );
+    if (!isRankedCursor(cursor)) return;
+    const encoded = cursor.slice(RANKED.length);
+    const bytes = Buffer.from(encoded, 'base64url');
+    if (bytes.toString('base64url') !== encoded) return;
+    const parts = JSON.parse(bytes.toString('utf8'));
+    if (!Array.isArray(parts) || parts.length !== 4) return;
+    const [hash, ...key] = parts;
     const [tier, created, id] = key;
     if (
       hash === digest(filters) &&
-      typeof tier === 'number' &&
-      typeof created === 'number' &&
-      typeof id === 'string'
+      Number.isInteger(tier) &&
+      tier >= 0 &&
+      tier <= 4 &&
+      Number.isSafeInteger(created) &&
+      typeof id === 'string' &&
+      id.length > 0
     )
       return [tier, created, id];
   } catch {
@@ -171,22 +178,35 @@ export async function rankedPage(read, { q, limit, cursor, filters }, refuse) {
     );
   /** @type {Map<string, Row>} */
   const rows = new Map();
+  const seen = new Set();
+  const budget = RANK_LIMIT * (after ? 2 : 1);
+  let scanned = 0;
   let next;
   do {
     const page = await read(next);
     if (!isRow(page) || !Array.isArray(page.items)) return page;
-    for (const row of page.items) if (isRow(row)) rows.set(String(row.id), row);
+    for (const row of page.items) {
+      if (!isRow(row) || typeof row.id !== 'string' || !row.id)
+        throw refuse('Missing task ID in search results. Retry the search.');
+      rows.set(row.id, row);
+    }
+    // Count work, even if the core repeats rows or returns empty pages.
+    scanned += Math.max(1, page.items.length);
     next = typeof page.next_cursor === 'string' ? page.next_cursor : undefined;
+    if ((page.has_more && !next) || (next && seen.has(next)))
+      throw refuse('Search pagination stalled. Start again without cursor.');
+    if (next) seen.add(next);
     // A search that grew past the limit midway keeps going to finish its pages.
-    if (next && rows.size >= RANK_LIMIT * (after ? 2 : 1)) {
+    if (scanned > budget || (next && scanned === budget)) {
       if (!after) return undefined;
       throw refuse(
         'This search now matches too many tasks to continue. Narrow q or the filters and start again.'
       );
     }
   } while (next);
+  const wanted = q.toLowerCase();
   const sorted = [...rows.values()]
-    .map((row) => ({ row, key: sortKey(row, q) }))
+    .map((row) => ({ row, key: sortKey(row, wanted) }))
     .filter(({ key }) => !after || compare(key, after) > 0)
     .sort((a, b) => compare(a.key, b.key));
   const items = sorted.slice(0, limit);
