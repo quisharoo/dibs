@@ -29,6 +29,11 @@ what counts as the public interface.
   Claude's connector form with this hub filled in. It shows when `enroll.json`
   lists Claude's callback in `redirect_uris` and the hub has no private CA.
 
+### Fixed
+
+- ops-sync closes a bead whose PR merged even if its claim lapsed before the
+  next run. It used to stay open and look like unstarted work.
+
 ### Security
 
 - `"human_gate_close": "owner"` in `policy.json` leaves the owner page as the

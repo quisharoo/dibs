@@ -246,6 +246,28 @@ class Pulls(unittest.TestCase):
             self.assertEqual(sync.close_merged_claims("o/r", [merged], {"hub-x": row}, True), 0)
             self.assertFalse(hub.writes, change)
 
+    def test_merge_closes_a_bead_only_the_reclaim_touched_since(self):
+        row = dict(id="hub-x", status="open", revision=42, updated_at="2026-12-14T11:05:00Z",
+                   metadata={"claimed_via": {"holder": "test/session", "at": "2026-12-14T09:00:00Z"}})
+        merged = pr(body="Bead: hub-x", mergedAt=QUIET, isCrossRepository=False)
+        late = {"claimed_via": {"holder": "next", "at": "2026-12-14T11:04:00Z"}}
+        for events, change, closes in (
+                (["lease_reclaimed"], {}, 1),
+                (["lease_reclaimed", "updated"], {}, 0),  # the agent noted what is left
+                (["closed", "reopened"], {}, 0),
+                ([], {}, 0),
+                (["lease_reclaimed"], dict(metadata=late), 0),  # claimed again after the merge
+                (["lease_reclaimed"], dict(metadata={}), 0)):
+            with self.subTest(events=events, change=change), tempfile.TemporaryDirectory() as home, \
+                    patch.object(sync, "HOME", Path(home)):
+                bd = Path(home) / "services/beads-hub/bin/bd"
+                bd.parent.mkdir(parents=True)
+                bd.touch()
+                sync.command = hub = Hub([dict(row, **change)])
+                hub.reply(str(bd), value=[{"event_type": kind} for kind in events])
+                self.assertEqual(sync.close_merged_claims("o/r", [merged], hub.beads, True), 0)
+                self.assertEqual(len(hub.matching("bdh", "close")), closes)
+
     def test_reassignment_requires_current_claim_evidence_on_reread(self):
         old = {"holder": "first", "at": "2026-12-10T00:00:00Z"}
         row = dict(id="hub-x", status="in_progress", assignee="first", revision=41,
