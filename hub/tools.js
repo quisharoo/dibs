@@ -57,6 +57,13 @@ export function taskIdShape(space = 'work') {
   return `the prefix ${prefix}-, followed by a short code of letters and digits, such as ${prefix}-x1y2z, or ${prefix}-x1y2z.3 for a child task`;
 }
 
+/**
+ * When to comment mid-task. The one definition: beads-agent-setup.js repeats it
+ * for CLI agents, and its spec checks the copy.
+ */
+export const FINDINGS_GUIDANCE =
+  'Comment as soon as an approach fails or you find a trap: what you tried, what happened and the evidence, so no other agent repeats it. Skip routine progress and leave out secrets and private details. On a handoff-* task, group findings into one comment, since each comment can wake another agent.';
+
 /** @param {string} space
  * @param {string} tool */
 function bareId(space, tool) {
@@ -749,7 +756,7 @@ const TOOLS = Object.freeze({
     })
   ),
   comment: tool(
-    'Add a comment as the authenticated actor.',
+    `Add a comment as the authenticated actor. ${FINDINGS_GUIDANCE}`,
     { id: ID, text: DESCRIPTION },
     ({ id, text }, actor) => ({
       method: 'POST',
