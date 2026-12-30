@@ -36,7 +36,7 @@ def route(event, payload, config):
     if event == "workflow_run":
         run = payload["workflow_run"]
         if (payload["action"] != "completed" or run["head_branch"] != "main"
-                or repo != config["workflow_repo"]):
+                or repo.casefold() != config["workflow_repo"].casefold()):
             return None
         modes = config.get("workflow_modes", {})
         paths = {".github/workflows/" + sync.workflow_file(name, modes)
