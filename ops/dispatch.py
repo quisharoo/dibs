@@ -309,7 +309,8 @@ def work_root():
 # The worker user is denied the operator's home, so it cannot use a Node
 # installed there; install-dispatch-user.sh copies one to WORKER_NODE.
 WORKER_NODE = "/usr/local/lib/dibs-node/bin"
-WORKER_PATH = os.pathsep.join([WORKER_NODE, "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+WORKER_PATH = os.pathsep.join(["/usr/local/lib/dibs-tools", WORKER_NODE,
+                           "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
 
 
 def as_worker_user(args, env):

@@ -189,7 +189,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   `worker` and `worker_user`.
 - For the non-container fallback on macOS, omit `container` and run
   `sudo ops/install-dispatch-user.sh "$USER" "$(command -v node)"` as the
-  operator. Follow the printed login steps and copy the `worker_user` block into
+  operator. Setup downloads pinned Just and Bun releases from GitHub, checks
+  their SHA-256 digests and installs them ahead of Homebrew on the worker PATH.
+  Rerun the same command on existing hosts and after tool pin or Node upgrades.
+  Follow the printed login steps and copy the `worker_user` block into
   `dispatch.json` to run workers, `host_worker` included, under a separate OS
   account. It cannot reach the operator's home, so it has only the logins you
   give it. Its brief lets it use those to read, and in Dibs also to file tasks
