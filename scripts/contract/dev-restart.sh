@@ -34,7 +34,9 @@ fail() {
   exit 1
 }
 start() {
-  bash "$here/../dev.sh" > "$BEADS_DEV_DIR/dev.out" 2>&1 &
+  # Clear the previous ready message before polling can race the background shell.
+  : > "$BEADS_DEV_DIR/dev.out"
+  bash "$here/../dev.sh" >> "$BEADS_DEV_DIR/dev.out" 2>&1 &
   dev=$!
   for _ in {1..120}; do
     grep -q 'dev: hub ready' "$BEADS_DEV_DIR/dev.out" 2>/dev/null && return 0
