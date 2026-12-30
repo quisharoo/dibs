@@ -422,9 +422,29 @@ def prepare_gitdir(root, sha, dest):
     call("git", "--git-dir", str(dest), "read-tree", "HEAD")
 
 
+def share_links(root, parent=None):
+    """macOS checks readlink permissions. Links miss the inherited checkout ACL
+    and the supervisor's private umask leaves them readable only by the operator."""
+    # A PR can point anywhere. Pin each directory and never follow a link,
+    # including a directory replaced between enumeration and open.
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if entry.is_symlink():
+                    mode = entry.stat(follow_symlinks=False).st_mode & 0o777
+                    os.chmod(entry.name, mode | 0o040, dir_fd=fd, follow_symlinks=False)
+                elif entry.is_dir(follow_symlinks=False):
+                    share_links(entry.name, fd)
+    finally:
+        os.close(fd)
+
+
 def lend_checkout(row, root, sha):
     """Swap the worktree's .git file, which names the operator's repository, for a
     self-contained one the worker's account can use. reclaim_checkout undoes it."""
+    if sys.platform == "darwin":
+        share_links(root)
     side = root.parent / f".{row['id']}-git"
     shutil.rmtree(side, ignore_errors=True)
     prepare_gitdir(root, sha, side)

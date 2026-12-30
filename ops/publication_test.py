@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -428,6 +429,39 @@ class DisposableCheckout(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected worker report"):
             self.run_as_account(f'ln -s {secret} "$1"')
         self.assertFalse(self.root.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS enforces symlink read permissions")
+    def test_lent_checkout_shares_links_without_changing_their_targets(self):
+        outside = self.source.parent / "private"
+        outside.mkdir(mode=0o700)
+        secret = outside / "file"
+        secret.write_text("private")
+        secret.chmod(0o600)
+        nested = outside / "link"
+        nested.symlink_to(secret)
+        os.chmod(nested, 0o700, follow_symlinks=False)
+        links = {".beads/hooks/_": str(outside), "external": str(secret), "broken": "missing"}
+        for name, target in links.items():
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(target)
+        self.git("add", ".")
+        self.git("commit", "-qm", "test: tracked links")
+        self.git("push", "-q", "origin", "main")
+        previous = os.umask(0o077)
+        try:
+            root, sha = dispatch.checkout("org/app", "hub-43")
+            dispatch.lend_checkout(self.row, root, sha)
+        finally:
+            os.umask(previous)
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(nested.lstat().st_mode & 0o777, 0o700)
+        for name, target in links.items():
+            self.assertEqual((root / name).lstat().st_mode & 0o077, 0o040, name)
+            self.assertEqual(os.readlink(root / name), target)
+        self.assertEqual(self.git("status", "--porcelain", cwd=root), "")
+        self.git("diff", "--exit-code", cwd=root)
 
     def test_crash_with_a_lent_checkout_is_still_recovered(self):
         account = dict(name="_dibsworker", home="/h", work_root=str(self.root.parent.parent))
