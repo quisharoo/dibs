@@ -68,6 +68,13 @@ ditto "$prefix" /usr/local/lib/dibs-node
 chown -R root:wheel /usr/local/lib/dibs-node
 /usr/local/lib/dibs-node/bin/node --version
 
+# Keep these outside the Node tree replaced above and ahead of Homebrew links
+# into the denied home. Check execution as the worker, never as root.
+/usr/bin/python3 -I "$(dirname "$0")/install_dispatch_tools.py"
+for tool in just bun; do
+  sudo -n -u "$name" /usr/bin/env -i HOME="$home" "/usr/local/lib/dibs-tools/$tool" --version
+done
+
 tmp=$(mktemp)
 printf '%s ALL=(%s) NOPASSWD: /usr/bin/env\n' "$operator" "$name" > "$tmp"
 visudo -cqf "$tmp"
