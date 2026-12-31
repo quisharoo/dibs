@@ -1,4 +1,17 @@
 // Only the selected task reads its existing notes and PR.
+const CARE = {
+  you: () => 'Needs your answer',
+  agent: (who) => crew(who) + ' is on it',
+  waiting: () => 'Worked on, waiting for the result',
+  queued: () => 'Queued for an agent',
+  nobody: () => 'Nobody on it yet'
+};
+export const isLive = (b, now = Date.now()) =>
+  b.lane === 'working' && !b.expired && b.lease > now;
+// A failure someone is fixing stays a buoy, so it never shows twice.
+export const isFailing = (b) => !!b.failing && b.lane !== 'done';
+const care = (b) => (CARE[b.care] ?? CARE.nobody)(b.who);
+
 function crew(who) {
   const [host, agent] = (who || '').split('/');
   const name =
@@ -59,7 +72,8 @@ export function boatCard(root, world) {
   const pull = find('.pull'),
     gate = find('.gate'),
     note = find('.excerpt'),
-    step = find('.next');
+    step = find('.next'),
+    source = find('.source');
   const buttons = new Map(),
     log = find('.log'),
     entries = find('.entries');
@@ -82,8 +96,9 @@ export function boatCard(root, world) {
     refresh
   };
   find('.leave').onclick = () => close(true);
-  find('.closed').onclick = () => showLog(true);
-  find('.claimed').onclick = () => showLog(false);
+  find('.closed').onclick = () => showLog('closed');
+  find('.claimed').onclick = () => showLog('claimed');
+  find('.clock').onclick = () => showLog('failing');
   log.querySelector('button').onclick = () => log.close();
   log.onclick = (ev) => {
     if (ev.target === log) log.close();
@@ -124,7 +139,11 @@ export function boatCard(root, world) {
     }
     add(
       'small',
-      (b.lane === 'done' ? 'Closed ' + ago(b.closed) : crew(b.who)) +
+      (b.lane === 'done'
+        ? 'Closed ' + ago(b.closed)
+        : isFailing(b)
+          ? care(b)
+          : crew(b.who)) +
         ' · ' +
         b.id
     );
@@ -160,25 +179,33 @@ export function boatCard(root, world) {
     if (log.open && page.isConnected)
       reveal(entries, () => reading.replaceWith(copy), copy);
   }
-  function showLog(done) {
+  function showLog(kind) {
     if (selected) close(false);
     const now = Date.now();
-    const items = [...world.beads.values()].filter((b) =>
-      done
-        ? b.lane === 'done' && b.closed > now - 86400000
-        : b.lane === 'working' && !b.expired && b.lease > now
-    );
-    items.sort((a, b) => (done ? b.closed - a.closed : b.started - a.started));
-    find('#log-title').textContent = done
-      ? 'Closed in the last 24 hours'
-      : 'Claimed work';
+    const [title, keep, when, note] = {
+      closed: [
+        'Closed in the last 24 hours',
+        (b) => b.lane === 'done' && b.closed > now - 86400000,
+        (b) => b.closed,
+        (b) => ago(b.closed)
+      ],
+      claimed: [
+        'Claimed work',
+        (b) => isLive(b, now) && !isFailing(b),
+        (b) => b.started,
+        (b) => crew(b.who)
+      ],
+      failing: ['Failing now', isFailing, (b) => b.created, care]
+    }[kind];
+    const items = [...world.beads.values()].filter(keep);
+    items.sort((a, b) => when(b) - when(a));
+    find('#log-title').textContent = title;
     entries.replaceChildren(
       ...items.map((b) => {
         const row = document.createElement('button'),
           meta = document.createElement('small');
         row.textContent = b.title;
-        meta.textContent =
-          b.repo + ' · ' + (done ? ago(b.closed) : crew(b.who));
+        meta.textContent = b.repo + ' · ' + note(b);
         row.append(meta);
         row.onclick = () => {
           log.close();
@@ -214,7 +241,7 @@ export function boatCard(root, world) {
   function layout(points, w, h) {
     card.needsLayout = false;
     const ids = new Set(
-      points.filter((p) => p.item.lane === 'working').map((p) => p.item.id)
+      points.filter((p) => p.item.lane !== 'done').map((p) => p.item.id)
     );
     for (const [id, b] of buttons)
       if (!ids.has(id)) {
@@ -225,7 +252,10 @@ export function boatCard(root, world) {
       const done = item.lane === 'done';
       if (!done) {
         const b = buttons.get(item.id) || button(item.id);
-        b.setAttribute('aria-label', 'Inspect ' + item.title);
+        b.setAttribute(
+          'aria-label',
+          (isFailing(item) ? 'Failing: ' : 'Inspect ') + item.title
+        );
         b.setAttribute('aria-expanded', String(item.id === selected));
         Object.assign(b.style, {
           left: x + 'px',
@@ -286,7 +316,40 @@ export function boatCard(root, world) {
     if (restore) b?.focus({ preventScroll: true });
   }
 
+  function renderFailure(bead) {
+    const { reason, error, link, linkLabel } = detail?.failure || {};
+    const loading = !!request && !detail;
+    panel.setAttribute('aria-busy', String(!!request));
+    panel.classList.add('failing');
+    panel.classList.toggle('initial', loading);
+    note.classList.toggle('loading', loading);
+    find('.crew').textContent = 'Failing · ' + bead.repo;
+    find('#boat-title').textContent = bead.title;
+    pull.hidden = true;
+    for (const section of ['.checks', '.files']) find(section).hidden = true;
+    const lines = loading ? ['Loading details'] : [message, reason, error];
+    note.textContent = lines.filter(Boolean).join('\n');
+    note.hidden = !note.textContent;
+    step.hidden = false;
+    find('.next b').textContent = care(bead);
+    const ask = fresh && bead.asks[0];
+    find('.next span').textContent = ask?.headline || '';
+    gate.hidden = !(ask && world.ownerPage?.startsWith('https://'));
+    if (!gate.hidden)
+      gate.href = world.ownerPage + '#' + encodeURIComponent(ask.id);
+    source.hidden = !link;
+    if (link) {
+      source.href = link;
+      source.textContent = linkLabel + ' ↗';
+    }
+    find('.ages').textContent = 'Reported ' + ago(bead.created);
+    find('.ages').hidden = false;
+  }
+
   function render(bead) {
+    if (isFailing(bead)) return renderFailure(bead);
+    panel.classList.remove('failing');
+    source.hidden = true;
     const done = bead.lane === 'done';
     const loading = !!request && !detail;
     panel.setAttribute('aria-busy', String(!!request));
@@ -368,7 +431,8 @@ export function boatCard(root, world) {
       () => refresh(fresh),
       ...incoming,
       find('.checks'),
-      find('.files')
+      find('.files'),
+      source
     );
   }
 
@@ -380,7 +444,7 @@ export function boatCard(root, world) {
       !b ||
       !(b.lane === 'done'
         ? b.closed > Date.now() - 86400000
-        : b.lane === 'working' && !b.expired && b.lease > Date.now())
+        : isFailing(b) || isLive(b))
     )
       return close();
     if (!fresh || b.who !== holder || b.lane !== lane) clear();

@@ -505,3 +505,43 @@
     animation: none;
   }
 }
+#dibs-coast .mast .clock {
+  font: inherit;
+  font-size: clamp(12px, 1.65cqw, 13px);
+  font-variant-numeric: tabular-nums;
+  color: #d4deeb;
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 44px;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+#dibs-coast .mast .clock.warning {
+  color: #ffb3a4;
+}
+#dibs-coast .mast .clock:enabled {
+  pointer-events: auto;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: #ffb3a466;
+  text-underline-offset: 4px;
+}
+#dibs-coast.focused .mast .clock {
+  pointer-events: none;
+}
+#dibs-coast .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#dibs-coast .failing .crew::before {
+  background: #ff6b5a;
+  box-shadow: 0 0 10px #ff6b5a60;
+}
+#dibs-coast .failing .excerpt {
+  white-space: pre-line;
+}

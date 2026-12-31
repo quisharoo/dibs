@@ -11,6 +11,7 @@ export function allowed(headers, route) {
 }
 
 export function visible(b) {
+  if (b?.failing && b.lane !== 'done') return true;
   return b?.lane === 'working'
     ? !b.expired && b.lease > Date.now()
     : b?.lane === 'done' && b.closed > Date.now() - 86400000;
@@ -29,7 +30,9 @@ function card({
   started,
   closed,
   lease,
-  expired
+  expired,
+  failing,
+  care
 }) {
   return {
     id,
@@ -44,7 +47,9 @@ function card({
     started,
     closed,
     lease,
-    expired
+    expired,
+    failing,
+    care
   };
 }
 
