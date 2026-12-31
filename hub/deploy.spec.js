@@ -890,7 +890,7 @@ touch "$HOME/initialized"
 `,
     { mode: 0o700 }
   );
-  return { config, home, release };
+  return { config, home, release, root, stub };
 }
 
 /**
@@ -967,6 +967,67 @@ test('a deploy stops and removes units no release ships any more', async (t) => 
     assert.match(log, new RegExp(`--user disable --now ${unit}`));
     assert.ok(!left.includes(unit), unit + ' must not stay installed');
   }
+});
+
+/**
+ * A deploy whose release ships Harbour, on a host with or without its unit.
+ *
+ * @param {TestContext} t
+ * @param {{installed: boolean, broken?: boolean}} options
+ */
+async function harbourDeploy(t, { installed, broken = false }) {
+  const { home, release, root, stub } = await firstDeploy(t);
+  const unit = 'dibs-harbour.service';
+  const shipped = join(root, 'releases', SHA, 'dibs-live');
+  await mkdir(shipped);
+  await cp(
+    new URL(`../dibs-live/${unit}`, import.meta.url),
+    join(shipped, unit)
+  );
+  const units = join(home, '.config/systemd/user');
+  await mkdir(units, { recursive: true });
+  if (installed) await writeFile(join(units, unit), 'older unit');
+  if (broken) {
+    await stub(
+      'systemctl',
+      `echo "$*" >> "$HOME/systemctl.log"\n[[ "$*" == "--user is-active --quiet example-sync.service" ]] && exit 1\n[[ "$*" != "--user try-restart ${unit}" ]]`
+    );
+  }
+  const result = await release();
+  const log = await readFile(join(home, 'systemctl.log'), 'utf8');
+  return {
+    result,
+    restarted: log.includes(`--user try-restart ${unit}`),
+    unit: await readFile(join(units, unit), 'utf8').catch(() => null),
+    shipped: await readFile(join(shipped, unit), 'utf8'),
+    deployed: await readFile(join(root, 'deployed'), 'utf8').catch(() => null)
+  };
+}
+
+test('a deploy moves an installed Harbour to the new release', async (t) => {
+  const run = await harbourDeploy(t, { installed: true });
+
+  assert.equal(run.result.status, 0, run.result.stderr);
+  assert.equal(run.unit, run.shipped);
+  assert.match(run.shipped, /beads-hub\/current\/dibs-live/);
+  assert.ok(run.restarted);
+});
+
+test('a deploy never installs Harbour on a host that did not choose it', async (t) => {
+  const run = await harbourDeploy(t, { installed: false });
+
+  assert.equal(run.result.status, 0, run.result.stderr);
+  assert.equal(run.unit, null);
+  assert.ok(!run.restarted);
+});
+
+test('a Harbour that will not restart leaves the new hub release active', async (t) => {
+  const run = await harbourDeploy(t, { installed: true, broken: true });
+
+  assert.equal(run.result.status, 0, run.result.stderr);
+  assert.equal(run.deployed?.trim(), SHA);
+  assert.match(run.result.stderr, /Could not update Harbour/);
+  assert.doesNotMatch(run.result.stderr, /Restoring the previous release/);
 });
 
 test('a first deploy initializes the workspace as Dolt root with the saved password', async (t) => {

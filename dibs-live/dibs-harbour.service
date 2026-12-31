@@ -3,7 +3,7 @@ Description=Harbour private read-only task view
 After=network-online.target
 
 [Service]
-WorkingDirectory=%h/services/dibs-live
+WorkingDirectory=%h/services/beads-hub/current/dibs-live
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HARBOUR_PRIVATE=1
 EnvironmentFile=%h/.config/dibs-harbour.env
