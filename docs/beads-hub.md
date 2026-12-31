@@ -1052,6 +1052,10 @@ incident, and the next clean run resolves it. A missed ping is the signal, so
 the run doesn't fail when Better Stack is unreachable. Read the cause with
 `journalctl --user -u beads-hub-ops-sync`.
 
+The same clean run also touches `~/.local/state/beads-hub/ops-sync-last-run`
+(override with `OPS_LAST_RUN`), with or without a heartbeat URL.
+[Harbour](../dibs-live/README.md#failures) reads it.
+
 ## Infrastructure failures
 
 Code answers infrastructure failures before any worker is dispatched.

@@ -1,4 +1,5 @@
-import { boatCard } from './boat.js';
+import { boatCard, isFailing, isLive } from './boat.js';
+import { statusLine } from './status.js';
 import { connect, world } from './world.js';
 
 function paintHarbour(root, card) {
@@ -21,6 +22,7 @@ function paintHarbour(root, card) {
   let requests = false,
     fresh = false,
     boats = [],
+    rings = [],
     stars = [],
     hits = [],
     hover = '',
@@ -362,6 +364,37 @@ function paintHarbour(root, card) {
     disk(g, -2, -9, 1.65, '#fff1b1');
     g.restore();
   }
+  // A life ring lying on the water, seen from the shore.
+  function lifeRing(g, x, y, size, phase, t) {
+    y += Math.sin(t * 0.8 + phase) * size;
+    reflect(g, x, y + 9 * size, 13 * size, 20 * size, '#ff6b5a', t + phase);
+    // A slow pulse, never a flash.
+    g.globalAlpha = 0.6 + 0.4 * Math.sin(t * 1.3 + phase);
+    glow(g, x, y, 30 * size, '#ff5b4a7a');
+    g.globalAlpha = 1;
+    g.save();
+    g.translate(x, y);
+    g.scale(size, size);
+    g.rotate(Math.sin(t * 0.7 + phase) * 0.07);
+    g.scale(1, 0.66);
+    const arc = (r, width, colour, from = 0, to = TAU, dy = 0) => {
+      g.strokeStyle = colour;
+      g.lineWidth = width;
+      g.beginPath();
+      g.arc(0, dy, r, from, to);
+      g.stroke();
+    };
+    arc(13, 9, '#7d2433', 0, TAU, 4);
+    arc(13, 9, '#ea4d40');
+    for (let i = 0; i < 4; i++) {
+      const mid = Math.PI / 4 + (i * Math.PI) / 2;
+      arc(13, 9, '#fff0d6', mid - 0.3, mid + 0.3);
+      // The grab line, loose between the white bands.
+      arc(19.2, 1.1, '#ffe4be', mid + 0.3, mid + Math.PI / 2 - 0.3);
+    }
+    arc(14.6, 1.6, '#ffffff59', Math.PI * 1.08, Math.PI * 1.92);
+    g.restore();
+  }
   let firstLive;
   function frame(ms) {
     if (document.hidden) return;
@@ -448,6 +481,15 @@ function paintHarbour(root, card) {
       );
       hits.push({ x, y: y - 18 * size, r: Math.max(24, 33 * size), item: b });
     }
+    for (const [i, b] of rings.entries()) {
+      const x =
+          w *
+          (rings.length === 1 ? 0.5 : 0.14 + (0.72 * i) / (rings.length - 1)),
+        y = h * (i % 2 ? 0.845 : 0.862);
+      const size = S * 1.25 * (card.selected === b.id ? 1.15 : 1);
+      lifeRing(ctx, x, y, size, hash(b.id) * 40, t);
+      hits.push({ x, y, r: Math.max(24, 23 * size), item: b });
+    }
     flights = flights.filter((f) => ms - f.start < 2400);
     for (const f of flights) {
       const p = (ms - f.start) / 2400,
@@ -508,7 +550,7 @@ function paintHarbour(root, card) {
           x = u * w,
           y = v * Y;
         if (
-          (x < Math.max(w * 0.36, 245) && y < h * 0.065 + 34) ||
+          (x < Math.max(w * 0.36, 310) && y < h * 0.065 + 34) ||
           Math.hypot(x - 0.215 * w, y - 0.49 * Y) < 34 * S ||
           (x > tx - 47 * S && y > ty - 35 * S)
         )
@@ -524,7 +566,15 @@ function paintHarbour(root, card) {
   }
   function update(data) {
     const same = signature === data.key;
-    clock.textContent = data.clock;
+    if (clock.textContent !== data.clock.text) {
+      clock.textContent = data.clock.text;
+      // Announce a change in what is failing, not each new check time.
+      const spoken = data.clock.text.split(' · ')[0];
+      const status = find('.mast .sr');
+      if (status.textContent !== spoken) status.textContent = spoken;
+    }
+    clock.classList.toggle('warning', data.clock.tone === 'warning');
+    clock.disabled = !data.failing.length;
     clock.classList.toggle('loading', data.connecting);
     if (same) return;
     signature = data.key;
@@ -552,9 +602,13 @@ function paintHarbour(root, card) {
       button.querySelector('span').textContent = (fresh ? n + ' ' : '') + label;
     }
     const prev = new Map(
-      hits.filter((a) => a.item.lane === 'working').map((a) => [a.item.id, a])
+      hits
+        .filter((a) => a.item.lane === 'working' && !isFailing(a.item))
+        .map((a) => [a.item.id, a])
     );
     boats = data.current;
+    // Beyond this many they would overlap. The list always has them all.
+    rings = data.failing.slice(0, w < 600 ? 5 : 9);
     card.needsLayout = true;
     stars = data.closed
       .sort((a, b) => a.closed - b.closed)
@@ -574,7 +628,10 @@ function paintHarbour(root, card) {
       if (old && !still.matches && fresh)
         flights.push({ x: old.x, y: old.y, u, v, start: performance.now() });
     }
-    if (hover && ![...boats, ...data.closed].some((b) => b.id === hover))
+    if (
+      hover &&
+      ![...rings, ...boats, ...data.closed].some((b) => b.id === hover)
+    )
       inspect(null);
     dirty = true;
     frame(performance.now());
@@ -584,7 +641,9 @@ function paintHarbour(root, card) {
     caption.classList.toggle('inspect', Boolean(b));
     if (!b) return;
     find('.detail small').textContent =
-      (b.lane === 'done' ? 'Closed' : 'Claimed') + ' · ' + b.repo;
+      (b.lane === 'done' ? 'Closed' : isFailing(b) ? 'Failing' : 'Claimed') +
+      ' · ' +
+      b.repo;
     find('.detail strong').textContent = b.title;
   }
   function pick(event) {
@@ -643,7 +702,7 @@ function paintHarbour(root, card) {
       !['ArrowRight', 'ArrowLeft'].includes(ev.key)
     )
       return;
-    const items = [...boats, ...stars.map((s) => s.item).reverse()];
+    const items = [...rings, ...boats, ...stars.map((s) => s.item).reverse()];
     const index = items.findIndex((b) => b.id === hover);
     inspect(
       items[
@@ -686,8 +745,9 @@ function refresh() {
   const fresh = !!(ok && at && now - at < 30000);
   const items = [...world.beads.values()];
   const current = items
-    .filter((b) => b.lane === 'working' && !b.expired && b.lease > now)
+    .filter((b) => isLive(b, now) && !isFailing(b))
     .sort((a, b) => a.started - b.started);
+  const failing = items.filter(isFailing).sort((a, b) => b.created - a.created);
   const closed = items.filter(
     (b) => b.lane === 'done' && b.closed > now - 86400000
   );
@@ -695,22 +755,22 @@ function refresh() {
   const owner = world.ownerPage?.startsWith('https://')
     ? world.ownerPage
     : null;
-  const time = at
-    ? new Date(at).toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit'
-      })
-    : '';
+  const time = (ms) =>
+    new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const connecting = !at && world.link.error === 'connecting';
-  const clock = fresh
-    ? 'Dibs live · ' + time
-    : at
-      ? 'Last update · ' + time
-      : connecting
-        ? 'Connecting to Dibs'
-        : 'Waiting for Dibs';
+  const clock = statusLine(
+    {
+      fresh,
+      connecting,
+      at,
+      checks: world.link.checks,
+      failing: failing.length
+    },
+    time
+  );
   update({
     current,
+    failing,
     closed,
     ask,
     owner,
@@ -724,7 +784,9 @@ function refresh() {
       owner,
       ...current.map((x) => x.id + x.title + x.who),
       '/',
-      ...closed.map((x) => x.id + x.title)
+      ...closed.map((x) => x.id + x.title),
+      '/',
+      ...failing.map((x) => x.id + x.title + x.care + x.who)
     ].join('|')
   });
   card.refresh(fresh);

@@ -13,6 +13,11 @@ what counts as the public interface.
 
 ### Added
 
+- Harbour shows open failures as red life rings, with the error, who has it and
+  a link to the source. `HARBOUR_FAILURES` adds your own monitors. It says
+  nothing is failing only when ops-sync recently finished a complete pass on the
+  same host, which ops-sync now records in
+  `~/.local/state/beads-hub/ops-sync-last-run` (`OPS_LAST_RUN`).
 - `dibs-live/` holds Dibs Live and its Harbour view, an optional read-only page
   that shows claimed and recently closed tasks. Set `GITHUB_OWNER` to show PR
   state. See [its README](dibs-live/README.md).
@@ -37,6 +42,8 @@ what counts as the public interface.
 
 ### Fixed
 
+- Harbour's lighthouse links to the owner page again after starting while the
+  hub was down. It asked for the address only once.
 - When an agent starts `dibs pickup`, a worker that exits no longer keeps
   renewing its claim through the agent that started pickup.
 - An owner answer now commits together with all linked task updates. A conflict

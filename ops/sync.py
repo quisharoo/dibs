@@ -206,6 +206,10 @@ def sentry(existing):
 # Its modified time is when the current run of failed Sentry reads began.
 SENTRY_DOWN = Path(os.environ.get("OPS_SENTRY_DOWN") or HOME / ".local/state/beads-hub/sentry-unreachable")
 
+# Its modified time is when the last complete pass ended. Harbour (dibs-live/) reads it
+# before it says nothing is failing.
+LAST_RUN = Path(os.environ.get("OPS_LAST_RUN") or HOME / ".local/state/beads-hub/ops-sync-last-run")
+
 
 def unreachable(error):
     """The service did not answer. A refused token or a bad request is ours to fix."""
@@ -1798,7 +1802,13 @@ def landing_pass(apply):
 
 
 def finish(errors, apply):
-    """Only incomplete passes suppress the timer heartbeat."""
+    """Only incomplete passes suppress the timer heartbeat and the local record."""
+    if not errors and apply:
+        try:
+            LAST_RUN.parent.mkdir(parents=True, exist_ok=True)
+            LAST_RUN.touch()
+        except OSError as error:
+            print(f"Recording the pass failed: {type(error).__name__}", file=sys.stderr)
     if not errors and apply and HEARTBEAT_URL:
         try:
             urllib.request.urlopen(HEARTBEAT_URL, timeout=10).close()
