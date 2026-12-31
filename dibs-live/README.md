@@ -29,7 +29,9 @@ Add one file to `public/views/`. It appears in the switcher and open pages reloa
 export default {
   theme: { ground: '#000', ink: '#fff', panel: '#111' },
   mount(root, world) {
-    const draw = () => { root.textContent = `${world.beads.size} beads`; };
+    const draw = () => {
+      root.textContent = `${world.beads.size} beads`;
+    };
     draw();
     const offs = ['reset', 'move'].map((e) => world.on(e, draw));
     return () => offs.forEach((off) => off());
