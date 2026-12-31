@@ -623,7 +623,7 @@ test('reclaim observes the release windows and uses twice the claim TTL', async 
   function run(utc, lockHeld = '', sync = 'inactive') {
     const { stdout, status, stderr } = spawnSync('bash', [reclaim], {
       encoding: 'utf8',
-      timeout: 3000,
+      timeout: 60_000, // Only stops a hang: a busy machine can take seconds to start bash.
       env: {
         HOME: join(root, '..', '..'),
         BASH_ENV: stubs,
