@@ -189,7 +189,7 @@ function progress(work) {
 }
 
 /**
- * @param {{waiting:Connection[],questions:OpenGate[]|null,reminders:string[]|null,receipt?:string,person?:string,member:boolean,update:string}} data
+ * @param {{waiting:Connection[],questions:OpenGate[]|null,reminders:string[]|null,receipt?:string,person?:string,member:boolean,update:string,harbour?:string}} data
  */
 function ownerInbox({
   waiting,
@@ -198,7 +198,8 @@ function ownerInbox({
   receipt,
   person,
   member,
-  update
+  update,
+  harbour
 }) {
   const pending = waiting.filter((e) => !e.approved);
   const approved = waiting.filter((e) => e.approved);
@@ -264,7 +265,7 @@ function ownerInbox({
   return layout({
     title: 'Inbox',
     script: inboxScript,
-    nav: { current: 'admin', member },
+    nav: { current: 'admin', member, harbour },
     body: sections.join('')
   });
 }
@@ -344,8 +345,17 @@ export function administration(
    * agentInvite. The page then needs inviteScriptHash in its CSP.
    * @param {string} [person]
    * @param {boolean} [member] - May only review pending connections.
+   * @param {string} [harbour] - The Harbour address, for the navigation.
    */
-  async function handle(req, res, signOutAll, invite, person, member = false) {
+  async function handle(
+    req,
+    res,
+    signOutAll,
+    invite,
+    person,
+    member = false,
+    harbour
+  ) {
     const manage = isManage(req);
     if (manage && member) return res.sendStatus(403);
     if (req.method === 'POST') {
@@ -408,7 +418,7 @@ export function administration(
           return res.status(409).send(
             layout({
               title: 'Check your inbox',
-              nav: { current: 'admin' },
+              nav: { current: 'admin', harbour },
               body: '<div class="notice bad" role="alert"><h1>Answer not recorded</h1><p>This request may have changed. Check your inbox before answering again.</p></div><div class="actions"><a class="btn block" href="/admin">Back to inbox</a></div>'
             })
           );
@@ -494,7 +504,8 @@ export function administration(
           receipt,
           member,
           person,
-          update
+          update,
+          harbour
         })
       );
     }
@@ -586,7 +597,7 @@ export function administration(
     return res.type('html').send(
       layout({
         title: 'Manage',
-        nav: { current: 'manage' },
+        nav: { current: 'manage', harbour },
         script: inviteScript,
         body: sections.join('')
       })

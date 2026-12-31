@@ -274,6 +274,8 @@ export function ownerPage(config) {
  * version 4 clients. A hub without enrollment serves no installer to pin.
  * @param {string} [owner] - The owner page address, for clients that ask
  * with owner=1. A hub without enrollment has no owner page.
+ * @param {() => Promise<string|undefined>} [harbour] - The Harbour address,
+ * for clients that ask with harbour=1.
  */
 export function identityRoute(
   app,
@@ -281,7 +283,8 @@ export function identityRoute(
   project,
   spaces = [],
   installer = undefined,
-  owner = undefined
+  owner = undefined,
+  harbour = async () => undefined
 ) {
   app.post('/attention', async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -313,6 +316,7 @@ export function identityRoute(
     await recordClient(directory, client.actor, req.query.client).catch(
       () => {}
     );
+    const berth = req.query.harbour === '1' ? await harbour() : undefined;
     return res.type('text').send(
       [
         client.actor,
@@ -332,6 +336,7 @@ export function identityRoute(
         // Only for clients that ask: older ones read every field before
         // core= as a scope.
         ...(req.query.owner === '1' && owner ? ['owner=' + owner] : []),
+        ...(berth ? ['harbour=' + berth] : []),
         // Version 1 clients parse everything after core= as the version.
         ...(['1', '2', '3', '4'].includes(String(req.query.versions))
           ? ['core=' + app.locals.coreVersion]
@@ -700,6 +705,7 @@ export function ownerKey(
  * @param {Record<string,string[]>} [spaces]
  * @param {import('./cli.js').CliSpace[]} [custom] - Custom spaces, served
  * here as on the private listener, for machines that use this endpoint.
+ * @param {() => Promise<string|undefined>} [harbour] - The Harbour address.
  */
 export function enrollment(
   privateApp,
@@ -709,7 +715,8 @@ export function enrollment(
   now = Date.now,
   spaces = { work: workTools },
   custom = [],
-  inbox
+  inbox,
+  harbour = async () => undefined
 ) {
   const parsed = settings.parse(config);
   const { host } = parsed;
@@ -742,7 +749,8 @@ export function enrollment(
     project,
     custom,
     installerPin(config),
-    ownerPage(config)
+    ownerPage(config),
+    harbour
   );
   conventionsRoute(app, directory);
   mountCli(app, directory, project);
@@ -1064,7 +1072,8 @@ export function enrollment(
           );
     }
     const member = Boolean(team && person !== team.owner.name);
-    const nav = { member };
+    // Harbour admits only its owner, so a member's link would be refused.
+    const nav = { member, harbour: member ? undefined : await harbour() };
     if (req.path === '/admin') {
       if (
         req.method !== 'GET' &&
@@ -1077,7 +1086,8 @@ export function enrollment(
         member ? undefined : signIn?.signOutAll,
         invite,
         team ? person : undefined,
-        member
+        member,
+        nav.harbour
       );
     }
     const id = req.params.id;

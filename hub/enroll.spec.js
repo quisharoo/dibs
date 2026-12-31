@@ -181,6 +181,7 @@ if [[ $* == *"/identity?versions=4&"* && -n \${TEST_INSTALLER:-} ]]; then pin="i
 # Only a client that asks is told the owner page, as on the hub.
 owner=
 if [[ $* == *"/identity?"*"owner=1"* && -n \${TEST_OWNER:-} ]]; then owner="owner=$TEST_OWNER "; fi
+if [[ $* == *"/identity?"*"harbour=1"* && -n \${TEST_HARBOUR:-} ]]; then owner+="harbour=$TEST_HARBOUR "; fi
 if [[ $* == *"/conventions"* ]]; then
   printf 'This hub publishes no conventions.\\n404'
   exit
@@ -570,6 +571,39 @@ esac
   assert.equal(none.status, 1);
   assert.equal(none.stdout, '');
   assert.match(none.stderr, /This hub names no owner page/);
+  // Harbour travels the same way, and never stands in for the owner page.
+  const harbour = 'https://hub.example.test:4747/';
+  const berth = { ...env, TEST_HARBOUR: harbour, DISPLAY: ':0' };
+  await rm(join(directory, 'opened'), { force: true });
+  for (const name of ['harbour', 'harbor']) {
+    const shown = spawnSync(join(bin, 'bdh'), ['open', name, '--print-only'], {
+      env: berth,
+      encoding: 'utf8'
+    });
+    assert.equal(shown.status, 0, shown.stderr);
+    assert.equal(shown.stdout, harbour + '\n');
+  }
+  assert.deepEqual(await opened(), [], '--print-only opened a browser');
+  spawnSync(join(bin, 'bdh'), ['open', 'harbour'], { env: berth });
+  assert.deepEqual(await opened(), [harbour]);
+  const sailed = spawnSync(join(bin, 'bdh'), ['health', '--verbose'], {
+    env: berth,
+    encoding: 'utf8'
+  });
+  assert.equal(sailed.status, 0, sailed.stderr);
+  assert.match(
+    sailed.stdout,
+    new RegExp('^harbour_page=' + harbour + '$', 'm')
+  );
+  assert.match(sailed.stdout, /^scope=context ready\.list issues\.update$/m);
+  assert.doesNotMatch(unlisted.stdout, /harbour_page=/);
+  const ashore = spawnSync(join(bin, 'bdh'), ['open', 'harbour'], {
+    env: { ...env, TEST_OWNER: 'https://hub.example.test:10000/admin' },
+    encoding: 'utf8'
+  });
+  assert.equal(ashore.status, 1);
+  assert.equal(ashore.stdout, '');
+  assert.match(ashore.stderr, /names no Harbour.*node dibs-live\/server\.mjs/);
   const spaced = spawnSync(join(bin, 'bdh'), ['--space', 'house', 'open'], {
     env,
     encoding: 'utf8'
@@ -691,7 +725,10 @@ esac
   const release = await clientRelease();
   assert.match(
     await readFile(join(directory, 'probes'), 'utf8'),
-    new RegExp(`identity\\?versions=3&owner=1&client=${release}$`, 'm')
+    new RegExp(
+      `identity\\?versions=3&owner=1&harbour=1&client=${release}$`,
+      'm'
+    )
   );
   // Session-start self-update (hub-jsx3.15): match the hub in either direction.
   const reinstalls = join(directory, 'reinstalls');

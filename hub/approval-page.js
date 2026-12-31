@@ -3,7 +3,7 @@ import { count, html, layout, matchCode, when } from './page.js';
 import { workPresets } from './tools.js';
 
 /** @typedef {{actor:string,kind:string,source:string,space?:string,created:number,digest:string}} Request */
-/** @typedef {{member?:boolean}} Nav */
+/** @typedef {{member?:boolean,harbour?:string}} Nav */
 
 const WHO = /** @type {Record<string,string>} */ ({
   machine: 'A machine',

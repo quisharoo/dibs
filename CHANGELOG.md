@@ -19,6 +19,11 @@ what counts as the public interface.
 
 ### Added
 
+- A hub with a private Harbour says where it is: the owner page links to it,
+  `dibs open harbour` prints and opens it, and `dibs health` prints it as
+  `harbour_page=`. The hub reads the address from `HARBOUR_HOST` in
+  `~/.config/dibs-harbour.env` and names it only to clients that ask with
+  `harbour=1`.
 - Harbour shows open failures as red life rings, with the error, who has it and
   a link to the source. `HARBOUR_FAILURES` adds your own monitors. It says
   nothing is failing only when ops-sync recently finished a complete pass on the
