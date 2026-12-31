@@ -95,7 +95,7 @@ test('Harbour gets open failures, their cause and the owner page once Dibs recov
   assert.deepEqual(
     beads.map((b) => [b.id, b.failing, b.care]),
     [
-      ['abc-red', true, 'queued'],
+      ['abc-red', true, 'nobody'],
       ['abc-fixed', false, null]
     ]
   );

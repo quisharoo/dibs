@@ -3,8 +3,7 @@ const CARE = {
   you: () => 'Needs your answer',
   agent: (who) => crew(who) + ' is on it',
   waiting: () => 'Worked on, waiting for the result',
-  queued: () => 'Queued for an agent',
-  nobody: () => 'Nobody on it yet'
+  nobody: () => 'No agent on it yet'
 };
 export const isLive = (b, now = Date.now()) =>
   b.lane === 'working' && !b.expired && b.lease > now;

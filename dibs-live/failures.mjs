@@ -30,20 +30,17 @@ export function isFailure({ status, external_ref: ref }, extra = '') {
 }
 
 /**
- * Who has it. A lapsed claim counts as nobody.
+ * Who has it. A lapsed claim counts as nobody. Whether dispatch will take a task
+ * is decided in ops/dispatch.py with that machine's settings, so this never guesses.
  *
- * @param {{status?:string, labels?:string[]}} issue
+ * @param {{labels?:string[]}} issue
  * @param {{asks:unknown[], held:boolean}} state
- * @returns {'you'|'agent'|'waiting'|'queued'|'nobody'}
+ * @returns {'you'|'agent'|'waiting'|'nobody'}
  */
-export function careOf({ status, labels = [] }, { asks, held }) {
+export function careOf({ labels = [] }, { asks, held }) {
   if (asks.length) return 'you';
   if (held) return 'agent';
-  if (labels.includes('parked')) return 'waiting';
-  const skipped = labels.some((l) => l.startsWith('needs:'));
-  return status === 'open' && labels.includes('dispatch') && !skipped
-    ? 'queued'
-    : 'nobody';
+  return labels.includes('parked') ? 'waiting' : 'nobody';
 }
 
 const trim = (s, n = 200) => {

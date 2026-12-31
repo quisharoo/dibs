@@ -111,27 +111,16 @@ test('only open failures count, with a hub’s own sources added by config', () 
     assert.ok(!isFailure(task), String(task.external_ref));
   assert.ok(isFailure(ref('pager:1'), 'other, pager'));
 });
-test('care says who has it, and queued only when dispatch would take it', () => {
+test('care reports who has it and never predicts dispatch (principle 5)', () => {
   const none = { asks: [], held: false };
-  assert.equal(
-    careOf({ status: 'open', labels: ['dispatch'] }, none),
-    'queued'
-  );
-  assert.equal(
-    careOf({ status: 'open', labels: ['dispatch', 'needs:host'] }, none),
-    'nobody'
-  );
-  assert.equal(
-    careOf({ status: 'blocked', labels: ['dispatch', 'parked'] }, none),
-    'waiting'
-  );
-  assert.equal(careOf({ status: 'open' }, none), 'nobody');
-  assert.equal(
-    careOf({ status: 'in_progress' }, { asks: [], held: true }),
-    'agent'
-  );
-  assert.equal(
-    careOf({ status: 'blocked' }, { asks: [{}], held: false }),
-    'you'
-  );
+  // Dispatch takes the first two and refuses the third. All read the same here.
+  for (const labels of [
+    ['dispatch'],
+    ['dispatch', 'needs:repo'],
+    ['dispatch', 'needs:host']
+  ])
+    assert.equal(careOf({ labels }, none), 'nobody');
+  assert.equal(careOf({ labels: ['dispatch', 'parked'] }, none), 'waiting');
+  assert.equal(careOf({}, { asks: [], held: true }), 'agent');
+  assert.equal(careOf({}, { asks: [{}], held: true }), 'you');
 });
