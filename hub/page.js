@@ -236,7 +236,7 @@ export function html(value) {
  * The shared page. Owner pages name `nav`; public and signed-out pages leave
  * it out, so they link nowhere else on the hub.
  *
- * @param {{title:string,body:string,nav?:{current:'admin'|'manage',member?:boolean},script?:string}} page
+ * @param {{title:string,body:string,nav?:{current:'admin'|'manage',member?:boolean,harbour?:string},script?:string}} page
  */
 export function layout({ title, body, nav, script }) {
   const link = (
@@ -245,7 +245,7 @@ export function layout({ title, body, nav, script }) {
     /** @type {boolean} */ current
   ) => `<a href="${href}"${current ? ' aria-current="page"' : ''}>${text}</a>`;
   const header = nav
-    ? `<a class="brand" href="/admin">Dibs</a><nav aria-label="Main">${link('/admin', 'Inbox', nav.current === 'admin')}${nav.member ? '' : link(managePath, 'Manage', nav.current === 'manage')}</nav>`
+    ? `<a class="brand" href="/admin">Dibs</a><nav aria-label="Main">${link('/admin', 'Inbox', nav.current === 'admin')}${nav.member ? '' : link(managePath, 'Manage', nav.current === 'manage')}${nav.harbour ? link(html(nav.harbour), 'Harbour', false) : ''}</nav>`
     : '<span class="brand">Dibs</span>';
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${html(title)} · Dibs</title><style>${style}</style>${nav ? '<a class="skip" href="#content">Skip to content</a>' : ''}<header class="band"><div>${header}</div></header><main id="content" tabindex="-1">${body}</main>${script ? `<script>${script}</script>` : ''}`;
 }

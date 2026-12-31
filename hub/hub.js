@@ -16,6 +16,7 @@ import {
   listenPrivate,
   ownerPage
 } from './enroll.js';
+import { harbourPage } from './harbour.js';
 import { LOOPBACK, createGatewayServer } from './http.js';
 import { usesItems } from './item-tools.js';
 import { PORTS } from './ports.js';
@@ -80,7 +81,8 @@ async function main() {
       project_id,
       cliSpaces,
       config === undefined ? undefined : installerPin(JSON.parse(config)),
-      config === undefined ? undefined : ownerPage(JSON.parse(config))
+      config === undefined ? undefined : ownerPage(JSON.parse(config)),
+      harbourPage
     );
     conventionsRoute(app, directory, join(directory, 'automation.json'));
     // Funnel (or the proxy profile) fronts 18135 and 18132. Only the proxy
@@ -99,7 +101,8 @@ async function main() {
         Date.now,
         Object.fromEntries(spaces.map((s) => [s.name, s.tools])),
         cliSpaces,
-        () => inbox(itemSpaces)
+        () => inbox(itemSpaces),
+        harbourPage
       );
       if (settings.redirect_uris) {
         const { createPublicApp } = await import('./public.js');

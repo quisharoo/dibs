@@ -155,6 +155,10 @@ address comes from the hub, and `dibs health` prints it too, as
 desktop, `dibs open` only prints it. A hub without enrollment has no owner page,
 so `dibs open` says so and `dibs health` leaves the line out.
 
+`dibs open harbour` does the same for [Harbour](../dibs-live/README.md), the
+live picture of tasks, when the hub runs one. `dibs health` prints it as
+`harbour_page=`.
+
 ### Spaces
 
 Separate projects live in hub spaces, not in the work queue. `dibs health` lists

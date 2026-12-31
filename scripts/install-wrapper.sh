@@ -80,7 +80,7 @@ if [[ -z $space_dir && ${1:-} == attention ]]; then
 fi
 # The native help cannot know the wrapper's own flags; name them first.
 if [[ -z $space_dir && ( ${1:-} == help || ${1:-} == --help || ${1:-} == -h ) ]]; then
-  printf '%s\n' 'dibs activity [--json]    Filter claims, blockers, ready work and gates with --label and --label-any.' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs moved [--since 24h]  Show progress since your last report.' 'dibs open                 Print the owner page address and open it in a browser.' 'dibs pickup --help        Start an agent from cron when a task is waiting for it.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
+  printf '%s\n' 'dibs activity [--json]    Filter claims, blockers, ready work and gates with --label and --label-any.' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs moved [--since 24h]  Show progress since your last report.' 'dibs open [harbour]       Print the owner page or Harbour address and open it in a browser.' 'dibs pickup --help        Start an agent from cron when a task is waiting for it.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
 fi
 if [[ ${1:-} == activity ]]; then
   export BEADS_HUB_URL="https://$endpoint" BEADS_HUB_TOKEN_FILE="$token_file" BEADS_HUB_PROJECT="$expected_project" BEADS_HUB_CA_FILE="$hub_ca"
@@ -303,20 +303,27 @@ if sys.argv[1]:
     printf '%s\n' "${reply%$'\n'*}" >&2
     exit 1
   fi
-  # The hub names its own owner page (hub/enroll.js ownerPage); nothing here
-  # builds the address. Empty for a hub without one, or one too old to say.
-  owner_page() {
+  # The hub names its own pages: owner (hub/enroll.js ownerPage) and harbour
+  # (hub/harbour.js). Nothing here builds an address. Empty for a hub without
+  # one, or one too old to say.
+  hub_page() {
     local field
-    for field in $1; do
-      if [[ $field == owner=https://* ]]; then printf '%s\n' "${field#owner=}"; return; fi
+    for field in $2; do
+      if [[ $field == "$1"=https://* ]]; then printf '%s\n' "${field#*=}"; return; fi
     done
   }
   if [[ $1 == open ]]; then
-    info=$(probe "identity?versions=3&owner=1&client=$client_release") || {
+    wanted=owner
+    if [[ ${2:-} =~ ^harbou?r$ ]]; then wanted=harbour; shift; fi
+    info=$(probe "identity?versions=3&owner=1&harbour=1&client=$client_release") || {
       echo "Cannot reach $endpoint. Run dibs health." >&2
       exit 1
     }
-    page=$(owner_page "$info")
+    page=$(hub_page "$wanted" "$info")
+    if [[ -z $page && $wanted == harbour ]]; then
+      echo 'This hub names no Harbour. To run one on this machine: node dibs-live/server.mjs in a Dibs checkout, then open http://localhost:4747/harbour.html. For one the hub can name, the owner follows Private instance in dibs-live/README.md on a current hub.' >&2
+      exit 1
+    fi
     if [[ -z $page ]]; then
       echo 'This hub names no owner page. A hub without enrollment has none; otherwise ask the owner to deploy the current hub.' >&2
       exit 1
@@ -344,7 +351,7 @@ if sys.argv[1]:
   }
   trap '[[ -z $timings ]] || echo "timing$timings" >&2' EXIT
   echo "Checking hub identity and versions..." >&2
-  info=$(probe "identity?versions=3&owner=1&client=$client_release") || {
+  info=$(probe "identity?versions=3&owner=1&harbour=1&client=$client_release") || {
     echo "connected=false Check HTTPS to $endpoint and ask the owner to verify the machine credential." >&2
     exit 1
   }
@@ -355,11 +362,12 @@ if sys.argv[1]:
   core=${scopes##* core=}
   scopes=${scopes% core=*}
   spaces=
-  page=$(owner_page "$scopes")
+  page=$(hub_page owner "$scopes")
+  harbour=$(hub_page harbour "$scopes")
   granted=
   for scope in $scopes; do
     if [[ $scope == space=* ]]; then spaces+="${spaces:+,}${scope#space=}"; fi
-    if [[ $scope != owner=* ]]; then granted+="${granted:+ }$scope"; fi
+    if [[ $scope != owner=* && $scope != harbour=* ]]; then granted+="${granted:+ }$scope"; fi
   done
   scopes=$granted
   read -r _ _ version _ <<< "$("$bin/bd-hub" --version)"
@@ -396,6 +404,7 @@ if sys.argv[1]:
     echo "spaces=none This hub endpoint ($endpoint) lists no spaces. If the owner says one exists, report that to the owner."
   fi
   if [[ -n $page ]]; then echo "owner_page=$page"; fi
+  if [[ -n $harbour ]]; then echo "harbour_page=$harbour"; fi
   if [[ ${2:-} == --verbose ]]; then echo "scope=$scopes"; fi
   exit 0
 fi

@@ -24,7 +24,9 @@ Harbour runs no checks. It shows the tasks that ops-sync and the other hub jobs 
 
 A private instance runs as the systemd user unit `dibs-harbour.service` from the current Dibs release on the hub host. Install the unit once; each deploy then updates and restarts it if it is running. Its loopback listener on port 4747 sits behind Tailscale Serve HTTPS on the same port. The service requires `HARBOUR_HOST` and `HARBOUR_LOGIN`, the Serve hostname and existing owner login, in `~/.config/dibs-harbour.env`. Put `GITHUB_OWNER` there too. Keep those values on the host. The private feed contains current claims, open failures, recent closures and a request count. A shared task URL works while its task remains in this feed.
 
-After a change deploys, check the HTTPS page, the live feed and a linked task from another device on the tailnet. Confirm that requests to the loopback port without an identity return 403. To retire the route, disable only Serve HTTPS port 4747 and stop the user service.
+After a change deploys, check the HTTPS page, the live feed and a linked task from another device on the tailnet. Confirm that requests to the loopback port without an identity return 403. To retire the route, disable only Serve HTTPS port 4747, stop the user service and delete `dibs-harbour.env`.
+
+The hub reads `HARBOUR_HOST` from that file to tell people and agents where Harbour is, so include the port, as in `<host>:4747`. The owner page then links to it, `dibs open harbour` opens it and `dibs health` prints it as `harbour_page=`. Only the address is shared: Harbour still admits only `HARBOUR_LOGIN`.
 
 - `1`, `2` switch view. `r` replays the last 24 hours in 3 minutes. `Esc` closes the card.
 - After 3 quiet minutes it replays by itself, and returns to live on the next real move.
