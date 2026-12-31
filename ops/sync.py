@@ -907,6 +907,27 @@ STALE_REVIEW = "Codex reviewed an earlier diff. Waiting for review of this head.
 REVIEW_REQUEST = "<!-- ops-sync:review-request {sha} -->"
 
 
+# Each push to a PR under repair used to buy a review: onemore#3867 had five clean
+# ones in 75 minutes. The head cannot merge before its other checks pass anyway.
+REVIEW_QUIET = timedelta(minutes=15)
+
+
+def commit_statuses(repo, sha):
+    return command("gh", "api", f"repos/{repo}/commits/{sha}/statuses?per_page=100")
+
+
+def settled(repo, pr, required):
+    """Whether the head is worth a repeat review: every other required check has
+    passed, and ops-sync first posted REVIEW_CHECK on it at least REVIEW_QUIET ago.
+    Commit dates are the author's, so they cannot say when a head was pushed."""
+    others = required - {REVIEW_CHECK}
+    if others and not required_checks_pass(pr, others):
+        return False
+    seen = [datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+            for item in commit_statuses(repo, pr["headRefOid"]) if item["context"] == REVIEW_CHECK]
+    return bool(seen) and datetime.now(timezone.utc) - min(seen) >= REVIEW_QUIET
+
+
 def request_review(repo, number, head):
     """Ask Codex to review `head`, once: it reviews by itself only when a PR opens."""
     marker = REVIEW_REQUEST.format(sha=head)
@@ -1001,9 +1022,10 @@ def review_status(repo, apply):
     """Post Codex's verdict on every open PR's head as the required status
     REVIEW_CHECK, so GitHub enforces it on every merge path (one owner)."""
     prs = command("gh", "pr", "list", "-R", repo, "--state", "open", "-L", "200",
-                  "--json", "number,headRefOid,baseRefName,baseRefOid,author,headRefName,isCrossRepository")
+                  "--json", "number,headRefOid,baseRefName,baseRefOid,author,headRefName,isCrossRepository,"
+                  "statusCheckRollup")
     # One status per commit: PRs sharing a head get the worst verdict among them.
-    verdicts, scopes = {}, {}
+    verdicts, scopes, required_names = {}, {}, None
     for pr in prs:
         sha, author = pr["headRefOid"], (pr.get("author") or {}).get("login", "")
         base = pr.get("baseRefOid") or pr.get("baseRefName") or "main"
@@ -1030,7 +1052,10 @@ def review_status(repo, apply):
                 if not author or author.casefold() != AUTO_MERGE_AUTHOR.casefold():
                     blockers = [STALE_REVIEW + " Owner action required."]
                 elif apply:
-                    request_review(repo, pr["number"], sha)
+                    if required_names is None:
+                        required_names = required_checks(repo)
+                    if settled(repo, pr, required_names):
+                        request_review(repo, pr["number"], sha)
             pending = stale or (blockers and blockers[0].startswith("Codex review has not finished"))
             verdict = (("pending" if pending else "failure") if blockers else "success",
                        f"#{pr['number']}: {blockers[0]}" if blockers else clear)
@@ -1038,7 +1063,7 @@ def review_status(repo, apply):
     rank = {"failure": 0, "pending": 1, "success": 2}
     for sha, items in verdicts.items():
         number, (state, description) = min(items, key=lambda item: rank[item[1][0]])
-        statuses = command("gh", "api", f"repos/{repo}/commits/{sha}/statuses?per_page=100")
+        statuses = commit_statuses(repo, sha)
         current = next((item for item in statuses if item["context"] == REVIEW_CHECK), None)
         if current and (current["state"], current["description"]) == (state, description[:140]):
             continue
