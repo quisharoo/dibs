@@ -18,7 +18,7 @@
     "prettier:check": "prettier --check .",
     "check:secrets": "node scripts/scan-secrets.js",
     "check:docs": "node scripts/docs-gen.js --check",
-    "test:hub": "node --test hub/*.spec.js scripts/*.spec.js",
+    "test:hub": "node --test hub/*.spec.js scripts/*.spec.js dibs-live/*.test.mjs",
     "test:roam": "node --experimental-strip-types --test integrations/pi-roam/test/*.test.ts",
     "hub:status": "bash hub/status.sh"
   },
