@@ -23,6 +23,7 @@ sync.configure(json.loads(Path(__file__).with_name("ops.json.example").read_text
 _state = tempfile.TemporaryDirectory()
 unittest.addModuleCleanup(_state.cleanup)
 sync.SENTRY_DOWN = Path(_state.name) / "sentry-unreachable"
+sync.LAST_RUN = Path(_state.name) / "ops-sync-last-run"
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 QUIET = (NOW - timedelta(hours=1)).isoformat().replace("+00:00", "Z")
@@ -1653,6 +1654,17 @@ class Heartbeat(unittest.TestCase):
         failed, urlopen = self.finish(0, True)
         self.assertFalse(failed)
         urlopen.assert_called_once_with(self.URL, timeout=10)
+
+    def test_only_a_clean_applied_run_is_recorded(self):
+        """Harbour says nothing is failing on the strength of this file."""
+        with tempfile.TemporaryDirectory() as root, patch.object(sync, "LAST_RUN", Path(root) / "state/last-run"):
+            for errors, apply in ((1, True), (0, False)):
+                self.finish(errors, apply)
+                self.assertFalse(sync.LAST_RUN.exists())
+            self.finish(0, True, url=None)
+            self.assertTrue(sync.LAST_RUN.exists())
+        with patch.object(sync, "LAST_RUN", Path("/dev/null/last-run")):
+            self.assertFalse(self.finish(0, True)[0])
 
     def test_a_run_with_errors_does_not_ping(self):
         failed, urlopen = self.finish(1, True)

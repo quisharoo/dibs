@@ -2,9 +2,11 @@
 // No dependencies. Polls only while someone is watching.
 import { execFile } from 'node:child_process';
 import { watch } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
+import { careOf, failure, isFailure } from './failures.mjs';
 import { allowed, privateEvent, visible } from './harbour.mjs';
 import { latestNote, progress } from './progress.mjs';
 
@@ -13,6 +15,12 @@ const DIBS = process.env.DIBS_BIN ?? 'dibs';
 const POLL = 5_000;
 const RESYNC = 10 * 60_000; // catches deletions, which deltas cannot show
 const DAY = 24 * 3600_000;
+// ops-sync touches this after each complete pass. Absent on another host, or
+// before its first pass, and then Harbour never says that nothing is failing.
+const CHECKS =
+  process.env.OPS_LAST_RUN ||
+  join(homedir(), '.local/state/beads-hub/ops-sync-last-run');
+const EXTRA = process.env.HARBOUR_FAILURES;
 const PUBLIC = join(import.meta.dirname, 'public');
 const HOSTS = new Set([
   `localhost:${PORT}`,
@@ -45,6 +53,7 @@ let raw = new Map();
 let beads = new Map();
 let link = { ok: false, error: 'connecting', at: null };
 let ownerPage = null;
+let askedOwner = 0;
 let lastFull = 0;
 let lastDelta = 0;
 const viewers = new Set();
@@ -79,6 +88,8 @@ function normalise(issue, activity) {
               : 'open';
   const who = claim?.assignee ?? issue.assignee ?? null;
   const labels = issue.labels ?? [];
+  const expired = activity.expired.has(id);
+  const failing = isFailure(issue, EXTRA);
   return {
     id,
     lane,
@@ -98,21 +109,50 @@ function normalise(issue, activity) {
     started: issue.started_at ? Date.parse(issue.started_at) : null,
     closed: issue.closed_at ? Date.parse(issue.closed_at) : null,
     lease: claim?.lease_expires_at ? Date.parse(claim.lease_expires_at) : null,
-    expired: activity.expired.has(id)
+    expired,
+    failing,
+    care: failing
+      ? careOf(issue, { asks, held: lane === 'working' && !expired })
+      : null
   };
+}
+
+/** When the failure checks last finished, or null when this host has no record. */
+const lastChecks = () =>
+  stat(CHECKS).then(
+    (s) => s.mtimeMs,
+    () => null
+  );
+
+/**
+ * Dibs can be down when this starts, so keep asking until it answers. Without
+ * the address the lighthouse opens nothing.
+ */
+function findOwnerPage() {
+  if (ownerPage || Date.now() - askedOwner < 60_000) return;
+  askedOwner = Date.now();
+  dibs('health')
+    .then((out) => {
+      ownerPage = out.match(/owner_page=(https:\S+)/)?.[1] ?? null;
+      if (ownerPage) send('owner', { ownerPage });
+    })
+    .catch(() => {
+      askedOwner = 0; // Ask again on the next successful poll.
+    });
 }
 
 async function poll() {
   const full = Date.now() - lastFull > RESYNC;
   const started = Date.now();
-  const [lists, act] = await Promise.all([
+  const [lists, act, checks] = await Promise.all([
     full
       ? Promise.all([
           json('list', '--include-gates', '--brief', '--limit', '0'),
           recent(ago(DAY))
         ])
       : Promise.all([recent(ago(started - lastDelta + 60_000))]), // overlap covers clock skew
-    json('activity')
+    json('activity'),
+    lastChecks()
   ]);
   if (full) raw = new Map();
   for (const issue of lists.flat()) raw.set(issue.id, issue);
@@ -146,7 +186,13 @@ async function poll() {
   const gone = [...beads.keys()].filter((id) => !next.has(id));
   const first = beads.size === 0;
   beads = next;
-  link = { ok: true, error: null, at: Date.now(), requests: act.inbox.count };
+  link = {
+    ok: true,
+    error: null,
+    at: Date.now(),
+    requests: act.inbox.count,
+    checks
+  };
   if (first) send('snapshot', snapshot());
   else send('delta', { changed, gone, link });
 }
@@ -168,6 +214,7 @@ async function loop() {
     let wait = POLL;
     try {
       await poll();
+      findOwnerPage();
     } catch (err) {
       link = { ok: false, error: 'Dibs unavailable', at: link.at };
       send('link', link);
@@ -205,6 +252,8 @@ async function boatDetails(bead) {
       '--include-comments'
     );
     if (task?.id !== bead.id) return null;
+    if (bead.failing)
+      return isFailure(task, EXTRA) ? { failure: failure(task) } : null;
     if (
       bead.lane === 'done'
         ? task.status !== 'closed'
@@ -263,7 +312,9 @@ async function serve(req, res, privateRoute) {
         JSON.stringify(files.map((f) => f.slice(0, -3)).sort())
       );
     }
-    const boat = pathname.match(/^\/progress\/(hub-[a-z0-9.]+)$/i)?.[1];
+    const boat = pathname.match(
+      /^\/progress\/([a-z0-9][a-z0-9.-]{0,60})$/i
+    )?.[1];
     if (boat) {
       const current = () => {
         const b = beads.get(boat);
@@ -335,9 +386,4 @@ setInterval(() => {
   for (const r of viewers) r.write(': hi\n\n');
 }, 20_000);
 
-dibs('health')
-  .then((out) => {
-    ownerPage = out.match(/owner_page=(https:\S+)/)?.[1] ?? null;
-    send('owner', { ownerPage });
-  })
-  .catch(() => {});
+findOwnerPage();

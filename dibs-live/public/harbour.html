@@ -154,9 +154,13 @@
     </style>
     <canvas
       role="img"
-      aria-label="Boats show claimed work. Stars mark tasks closed in the last day. A golden lighthouse means Dibs has requests for you."
+      aria-label="Boats show claimed work. Red life rings mark failures. Stars mark tasks closed in the last day. A golden lighthouse means Dibs has requests for you."
     ></canvas>
-    <div class="fleet" role="group" aria-label="Claimed tasks"></div>
+    <div
+      class="fleet"
+      role="group"
+      aria-label="Claimed and failing tasks"
+    ></div>
     <a
       class="beacon"
       hidden
@@ -200,6 +204,12 @@
           <a class="open-task" target="_blank" rel="noopener noreferrer"
             >Dibs Live ↗</a
           >
+          <a
+            class="source"
+            hidden
+            target="_blank"
+            rel="noopener noreferrer"
+          ></a>
           <a class="checks" hidden target="_blank" rel="noopener noreferrer"
             >Checks ↗</a
           >
@@ -236,7 +246,15 @@
           <path d="M1 17q2.5 2 5 0t5 0 5 0 5 0" /></svg
         >Harbour
       </div>
-      <span class="clock loading" role="status">Connecting to Dibs</span>
+      <button
+        class="clock loading"
+        type="button"
+        disabled
+        aria-haspopup="dialog"
+      >
+        Connecting to Dibs
+      </button>
+      <span class="sr" role="status"></span>
     </div>
     <div class="caption">
       <div class="key">
