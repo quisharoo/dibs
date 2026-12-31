@@ -1,6 +1,20 @@
-import { boatCard, isFailing, isLive } from './boat.js';
+import { boatCard, crew, isFailing, isLive, needsYou } from './boat.js';
+import { placeFleet } from './fleet.js';
 import { statusLine } from './status.js';
 import { connect, world } from './world.js';
+
+// One sail colour per repo, in the order world.repos() lists them. No red: that
+// is for failures. No amber: that is for tasks that need you.
+const SAILS = [
+  '#8ed8de',
+  '#e3b2e8',
+  '#a5d99b',
+  '#8fb4f5',
+  '#f3a9bd',
+  '#d8c7a0',
+  '#6fc7ae',
+  '#b7a6f0'
+];
 
 function paintHarbour(root, card) {
   const find = (s) => root.querySelector(s),
@@ -31,6 +45,7 @@ function paintHarbour(root, card) {
     signature = '',
     flights = [];
   const TAU = Math.PI * 2;
+  const LABEL_FONT = getComputedStyle(root).fontFamily;
   function hash(x) {
     let n = 7;
     for (const c of String(x)) n = Math.imul(n ^ c.charCodeAt(0), 16777619);
@@ -341,7 +356,7 @@ function paintHarbour(root, card) {
     }
     g.globalAlpha = 1;
   }
-  function boat(g, x, y, size, phase, t, col) {
+  function boat(g, x, y, size, phase, t, col, asking) {
     const a = Math.sin(t * 0.76 + phase),
       b = Math.cos(t * 0.55 + phase);
     x += size * b * 3;
@@ -362,6 +377,31 @@ function paintHarbour(root, card) {
     line(g, '#96c2ce', 1, -27, 1, 21, 1);
     glow(g, -2, -9, 10, '#ffaa44a6');
     disk(g, -2, -9, 1.65, '#fff1b1');
+    if (asking) {
+      // The lighthouse's own light, at the masthead.
+      glow(g, 0, -56, 22, '#ffc45fd9');
+      disk(g, 0, -56, 3.4, '#fff3c4');
+    }
+    g.restore();
+  }
+  // The repo and agent, or as much of that as fits before the next boat.
+  function label(g, { b, x, y, gap, asking }) {
+    g.save();
+    g.font = `${asking ? 600 : 500} ${w < 600 ? 11 : 13}px ${LABEL_FONT}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'top';
+    const agent = crew(b.who).split(' · ')[0];
+    const text = (
+      asking
+        ? ['Needs you · ' + b.repo, 'Needs you', 'You']
+        : [b.repo + ' · ' + agent, b.repo]
+    ).find((s) => g.measureText(s).width <= gap - 6);
+    if (text) {
+      g.shadowColor = '#06182f';
+      g.shadowBlur = 5 * D;
+      g.fillStyle = asking ? '#ffd28a' : '#dce8f5';
+      g.fillText(text, x, y + 6);
+    }
     g.restore();
   }
   // A life ring lying on the water, seen from the shore.
@@ -449,27 +489,12 @@ function paintHarbour(root, card) {
       disk(ctx, tx, ty - 3 * S, 3 * S, '#fff8cd');
       reflect(ctx, tx, Y + 28 * S, 23 * S, 51 * S, '#f7b564', t);
     }
-    const cap = Math.max(3, Math.floor((w * 0.66) / Math.max(48, 68 * S)) + 1);
-    const rows = Math.max(1, Math.ceil(boats.length / cap));
+    const spots = placeFleet(boats.length, { w, h, horizon: Y, scale: S });
+    const labels = [];
     for (const [i, b] of boats.entries()) {
-      const row = Math.floor(i / cap),
-        j = i % cap,
-        count = Math.min(boats.length - row * cap, cap);
-      const u =
-        count === 1
-          ? 0.44
-          : w < 600
-            ? 0.14 + (0.7 * j) / (count - 1)
-            : 0.18 + (0.51 * j) / (count - 1);
-      const v =
-        rows === 1
-          ? [0.72, 0.795, 0.68, 0.754, 0.71, 0.785][i % 6]
-          : 0.68 + (0.13 * row) / (rows - 1);
-      const size =
-        S * (0.68 + Math.max(0, v - 0.66) * 2.9) * Math.min(1, 2.5 / rows);
-      const x = w * u,
-        y = h * v;
-      const c = ['#ff9165', '#ffd58c', '#8ed8de', '#e3b2e8'][i % 4];
+      const { x, y, size, gap } = spots[i];
+      const asking = needsYou(b);
+      const sail = SAILS[world.repos().indexOf(b.repo)] ?? '#cfd6de';
       boat(
         ctx,
         x,
@@ -477,10 +502,15 @@ function paintHarbour(root, card) {
         size * (card.selected === b.id ? 1.12 : 1),
         hash(b.id) * 40,
         t,
-        c
+        sail,
+        asking
       );
-      hits.push({ x, y: y - 18 * size, r: Math.max(24, 33 * size), item: b });
+      labels.push({ b, x, y, gap, asking });
+      const r = Math.min(Math.max(24, 33 * size), Math.max(20, gap / 2));
+      hits.push({ x, y: y - 18 * size, r, item: b });
     }
+    // After every boat, so no reflection runs through a name.
+    for (const l of labels) label(ctx, l);
     for (const [i, b] of rings.entries()) {
       const x =
           w *
@@ -641,7 +671,13 @@ function paintHarbour(root, card) {
     caption.classList.toggle('inspect', Boolean(b));
     if (!b) return;
     find('.detail small').textContent =
-      (b.lane === 'done' ? 'Closed' : isFailing(b) ? 'Failing' : 'Claimed') +
+      (b.lane === 'done'
+        ? 'Closed'
+        : isFailing(b)
+          ? 'Failing'
+          : needsYou(b)
+            ? 'Needs you · ' + crew(b.who)
+            : crew(b.who)) +
       ' · ' +
       b.repo;
     find('.detail strong').textContent = b.title;
@@ -782,7 +818,7 @@ function refresh() {
       connecting,
       ask,
       owner,
-      ...current.map((x) => x.id + x.title + x.who),
+      ...current.map((x) => x.id + x.title + x.who + needsYou(x)),
       '/',
       ...closed.map((x) => x.id + x.title),
       '/',

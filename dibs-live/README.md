@@ -10,7 +10,7 @@ Open http://localhost:4747. Needs Node 22+ and a working `dibs` CLI. Set `GITHUB
 
 ## Harbour
 
-Open [Harbour locally](http://127.0.0.1:4747/harbour.html). Select a boat for claimed work, a red life ring for a failure or a star for a closure in the last day. The totals open the same tasks as a list on small screens. The lighthouse opens Dibs requests. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
+Open [Harbour locally](http://127.0.0.1:4747/harbour.html). Each boat is claimed work, named by repo and agent, with one sail colour per repo. A lit masthead means the task needs your answer. Select a boat for its details, a red life ring for a failure or a star for a closure in the last day. The totals open the same tasks as a list on small screens. The lighthouse opens Dibs requests. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
 
 ### Failures
 

@@ -191,6 +191,7 @@ export function connect({ harbour = false } = {}) {
       else if (replay) replay.missed += moves;
     }
     for (const b of changed) setBead(live, b);
+    assignColours();
     for (const id of gone) {
       live.delete(id);
       if (!replay) emit('gone', { id });
