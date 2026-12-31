@@ -266,7 +266,7 @@ if [[ $mode == deploy ]]; then
     node_path=$(realpath "$(command -v node)")
     "$node_path" -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 16)) process.exit(1)'
     mkdir "$stage/release"
-    git -C "$repo" archive "$sha" hub ops scripts docs/client.md | tar -xf - -C "$stage/release"
+    git -C "$repo" archive "$sha" hub ops scripts dibs-live docs/client.md | tar -xf - -C "$stage/release"
     (
       cd "$stage/release"
       npm ci --prefix hub --omit=dev --ignore-scripts --no-audit --no-fund
@@ -548,6 +548,16 @@ start_autodeploy() {
   systemctl --user enable --now "$autodeploy.timer"
 }
 
+# Harbour is optional: an operator installs its unit once, then each deploy moves
+# it to the new release. Older rollback targets lack it, so it stays as it is.
+update_harbour() {
+  local unit=dibs-harbour.service
+  [[ -f $units/$unit && -f $release/dibs-live/$unit ]] || return 0
+  install -m 644 "$release/dibs-live/$unit" "$units/$unit" || return
+  systemctl --user daemon-reload || return
+  systemctl --user try-restart "$unit"
+}
+
 rollback_activation() {
   local status=$?
   trap - EXIT
@@ -679,6 +689,8 @@ start_jobs
 start_autodeploy
 printf '%s\n' "$sha" > "$stage/deployed"
 mv -Tf "$stage/deployed" "$root/deployed"
+# The hub is already live, so a Harbour problem must not roll it back.
+update_harbour || echo 'Could not update Harbour; it may still run an older release.' >&2
 # Autodeploy pipes this script to bash. Use the activated release's helper.
 # Older rollback targets may predate pruning.
 if [[ $mode == deploy || -f $release/hub/prune-releases.sh ]]; then

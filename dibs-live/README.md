@@ -22,9 +22,9 @@ Harbour runs no checks. It shows the tasks that ops-sync and the other hub jobs 
 
 ### Private instance
 
-A private instance runs as the systemd user unit `dibs-harbour.service` from `~/services/dibs-live` on a host in your tailnet. Its loopback listener on port 4747 sits behind Tailscale Serve HTTPS on the same port. The service requires `HARBOUR_HOST` and `HARBOUR_LOGIN`, the Serve hostname and existing owner login, in `~/.config/dibs-harbour.env`. Put `GITHUB_OWNER` there too. Keep those values on the host. The private feed contains current claims, open failures, recent closures and a request count. A shared task URL works while its task remains in this feed.
+A private instance runs as the systemd user unit `dibs-harbour.service` from the current Dibs release on the hub host. Install the unit once; each deploy then updates and restarts it if it is running. Its loopback listener on port 4747 sits behind Tailscale Serve HTTPS on the same port. The service requires `HARBOUR_HOST` and `HARBOUR_LOGIN`, the Serve hostname and existing owner login, in `~/.config/dibs-harbour.env`. Put `GITHUB_OWNER` there too. Keep those values on the host. The private feed contains current claims, open failures, recent closures and a request count. A shared task URL works while its task remains in this feed.
 
-Run `node --test *.test.mjs` before copying changes. Restart the user service for server edits. Check the HTTPS page, the live feed and a linked task from another device on the tailnet. Confirm that requests to the loopback port without an identity return 403. To retire the route, disable only Serve HTTPS port 4747 and stop the user service.
+After a change deploys, check the HTTPS page, the live feed and a linked task from another device on the tailnet. Confirm that requests to the loopback port without an identity return 403. To retire the route, disable only Serve HTTPS port 4747 and stop the user service.
 
 - `1`, `2` switch view. `r` replays the last 24 hours in 3 minutes. `Esc` closes the card.
 - After 3 quiet minutes it replays by itself, and returns to live on the next real move.

@@ -11,6 +11,12 @@ what counts as the public interface.
 
 ## Unreleased
 
+### Changed
+
+- A deploy updates and restarts Harbour on a host where `dibs-harbour.service`
+  is installed. It now runs from the current release, so a copy in
+  `~/services/dibs-live` is no longer used.
+
 ### Added
 
 - Harbour shows open failures as red life rings, with the error, who has it and
