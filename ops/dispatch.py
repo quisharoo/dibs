@@ -920,7 +920,12 @@ def merged_prs_naming(repo, ident):
             if re.fullmatch("[1-9][0-9]*", str(pr.get("number"))) and named.search(pr.get("title") or "")]
 
 
-def repository(row, default, hub_slug="beads-hub"):
+# The hub's repository, unless dispatch.json "hub_slug" names another. Its old name
+# stayed the default after the rename, and the hub refuses that name's label (hub-968t0).
+HUB_SLUG = "dibs"
+
+
+def repository(row, default, hub_slug=HUB_SLUG):
     # The hub repo was renamed, so its old and new labels name one repository.
     names = sorted({hub_slug if s[5:] in ("beads-hub", hub_slug) else s[5:]
                     for s in row.get("labels", []) if s.startswith("repo:")})
@@ -1476,7 +1481,7 @@ def event(ident, state):
         print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), ident, state, file=log)
 
 
-def dispatch(row, default, hub_slug="beads-hub"):
+def dispatch(row, default, hub_slug=HUB_SLUG):
     ident = row["id"]
     if IDLE.is_set():
         return False
@@ -1691,7 +1696,7 @@ def alert_unqueued(labels, operator):
             continue
         own = target
         if target != "personal" and not target.startswith("repo:"):
-            own += ",repo:" + operator.get("hub_slug", "beads-hub")
+            own += ",repo:" + operator.get("hub_slug", HUB_SLUG)
         board("create", f"P1 bug {ident} is ready but not queued", "--type", "task", "--priority", "1",
               "--external-ref", UNQUEUED + ident, "--labels", own,
               "-d", f"{ident} is unclaimed after {seconds}s and has no dispatch label, so no worker will take it.",
@@ -1727,7 +1732,7 @@ def alert_worker_down(operator):
     elif not alerts:
         own = target
         if target != "personal" and not target.startswith("repo:"):
-            own += ",repo:" + operator.get("hub_slug", "beads-hub")
+            own += ",repo:" + operator.get("hub_slug", HUB_SLUG)
         spare = FALLBACK_WORKER or HOST_FALLBACK_WORKER
         since = datetime.datetime.fromtimestamp(down.stat().st_mtime, datetime.timezone.utc)
         board("create", "Dispatch's worker cannot run", "--type", "task", "--priority", "2" if spare else "1",
@@ -1765,7 +1770,7 @@ def ready_candidates(labels, seen, operator):
 def dispatch_parallel(labels, default, operator, workers):
     """Up to `workers` beads at once, never two in one repository. Each still
     goes through dispatch(): the same claim, checks and unclaim as a serial run."""
-    hub_slug = operator.get("hub_slug", "beads-hub")
+    hub_slug = operator.get("hub_slug", HUB_SLUG)
     seen, busy = set(), {}
 
     status = 0
@@ -1871,7 +1876,7 @@ def main(argv=None):
                 raise Refusal("container replaces worker and worker_user")
             ensure_sandbox()
         if bead is not None:
-            return dry_run(bead, operator["workflow_repo"], operator.get("hub_slug", "beads-hub"))
+            return dry_run(bead, operator["workflow_repo"], operator.get("hub_slug", HUB_SLUG))
         labels = dispatch_labels(json.loads(call(*operator["read_labels"])))
         if (
             not isinstance(labels, list)
@@ -1909,7 +1914,7 @@ def main(argv=None):
                     raise Refusal("Bad id")
                 row = board("show", ident)[0]
                 if eligible(row) and set(labels).intersection(row.get("labels", [])):
-                    if dispatch(row, default, operator.get("hub_slug", "beads-hub")) is False:
+                    if dispatch(row, default, operator.get("hub_slug", HUB_SLUG)) is False:
                         status = 1
             except Exception as error:
                 status = 1

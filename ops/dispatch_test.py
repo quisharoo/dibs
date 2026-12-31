@@ -150,7 +150,7 @@ class Lifecycle(unittest.TestCase):
 
     def test_hub_rename_preserves_open_tasks(self):
         row = dict(task(), labels=["repo:beads-hub"])
-        self.assertEqual(d.repository(row, "org/app"), "org/beads-hub")
+        self.assertEqual(d.repository(row, "org/app"), "org/dibs")
         self.assertEqual(d.repository(row, "org/app", "dibs"), "org/dibs")
         with self.assertRaises(ValueError):
             d.repository(row, "org/app", "../wrong")
@@ -1120,7 +1120,7 @@ class Parallel(unittest.TestCase):
         create, = hub.matching("bdh", "create")
         ref = create[create.index("--external-ref") + 1]
         self.assertEqual(ref, "dispatch:unqueued:lost")
-        self.assertCountEqual(create[create.index("--labels") + 1].split(","), ["ops", "repo:beads-hub"])
+        self.assertCountEqual(create[create.index("--labels") + 1].split(","), ["ops", "repo:dibs"])
         self.assertFalse(hub.matching("bdh", "update"), "queueing is a decision for a machine that may dispatch")
         hub.reply("bdh", "list", "--all", value=[dict(id="alert", external_ref=ref, status="closed")])
         with hub.dispatch(d):
