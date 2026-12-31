@@ -9,9 +9,10 @@ export const isLive = (b, now = Date.now()) =>
   b.lane === 'working' && !b.expired && b.lease > now;
 // A failure someone is fixing stays a life ring, so it never shows twice.
 export const isFailing = (b) => !!b.failing && b.lane !== 'done';
+export const needsYou = (b) => b.lane !== 'done' && b.asks.length > 0;
 const care = (b) => (CARE[b.care] ?? CARE.nobody)(b.who);
 
-function crew(who) {
+export function crew(who) {
   const [host, agent] = (who || '').split('/');
   const name =
     { codex: 'Codex', claude: 'Claude', dispatch: 'Dispatch' }[agent] || agent;
@@ -117,7 +118,7 @@ export function boatCard(root, world) {
   }
   async function fullTask(id) {
     const b = world.beads.get(id);
-    find('#log-title').textContent = 'Dibs Live';
+    find('#log-title').textContent = 'Task';
     const page = document.createElement('article');
     function add(tag, text, parent = page) {
       const el = document.createElement(tag);
@@ -192,12 +193,12 @@ export function boatCard(root, world) {
         'Claimed work',
         (b) => isLive(b, now) && !isFailing(b),
         (b) => b.started,
-        (b) => crew(b.who)
+        (b) => (needsYou(b) ? 'Needs your answer · ' : '') + crew(b.who)
       ],
       failing: ['Failing now', isFailing, (b) => b.created, care]
     }[kind];
     const items = [...world.beads.values()].filter(keep);
-    items.sort((a, b) => when(b) - when(a));
+    items.sort((a, b) => needsYou(b) - needsYou(a) || when(b) - when(a));
     find('#log-title').textContent = title;
     entries.replaceChildren(
       ...items.map((b) => {
@@ -253,7 +254,11 @@ export function boatCard(root, world) {
         const b = buttons.get(item.id) || button(item.id);
         b.setAttribute(
           'aria-label',
-          (isFailing(item) ? 'Failing: ' : 'Inspect ') + item.title
+          (isFailing(item)
+            ? 'Failing: '
+            : needsYou(item)
+              ? 'Needs you: '
+              : 'Inspect ') + item.title
         );
         b.setAttribute('aria-expanded', String(item.id === selected));
         Object.assign(b.style, {
