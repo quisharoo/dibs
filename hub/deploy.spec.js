@@ -13,6 +13,7 @@ import {
   stat,
   symlink,
   unlink,
+  utimes,
   writeFile
 } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -907,6 +908,33 @@ async function enabledTimers(home) {
     .filter((word) => word.endsWith('.timer'))
     .sort();
 }
+
+test('deploy keeps current plus the five newest prepared rollback targets', async (t) => {
+  const { root, release } = await firstDeploy(t);
+  const releases = join(root, 'releases');
+  await cp(
+    new URL('prune-releases.sh', import.meta.url),
+    join(releases, SHA, 'hub/prune-releases.sh')
+  );
+  // Even an older release activated during rollback must survive.
+  await utimes(join(releases, SHA), 0, 0);
+  const targets = ['1', '2', '3', '4', '5', '6'].map((digit) =>
+    digit.repeat(40)
+  );
+  for (const [index, target] of targets.entries()) {
+    const dir = join(releases, target);
+    await mkdir(dir);
+    await writeFile(join(dir, '.prepared'), '');
+    await utimes(dir, index + 1, index + 1);
+  }
+  const result = await release();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readlink(join(root, 'current')), 'releases/' + SHA);
+  assert.deepEqual((await readdir(releases)).sort(), [
+    ...targets.slice(1),
+    SHA
+  ]);
+});
 
 test('a default install schedules only the jobs that work without setup', async (t) => {
   const { home, release } = await firstDeploy(t);

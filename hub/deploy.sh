@@ -691,10 +691,13 @@ printf '%s\n' "$sha" > "$stage/deployed"
 mv -Tf "$stage/deployed" "$root/deployed"
 # The hub is already live, so a Harbour problem must not roll it back.
 update_harbour || echo 'Could not update Harbour; it may still run an older release.' >&2
+# Activation is complete. Pruning can now retire the prior release, so
+# a later output error must no longer try to switch back to it.
+trap 'rm -rf -- "$stage"' EXIT
 # Autodeploy pipes this script to bash. Use the activated release's helper.
 # Older rollback targets may predate pruning.
 if [[ $mode == deploy || -f $release/hub/prune-releases.sh ]]; then
-  bash "$release/hub/prune-releases.sh" "$root" 10 "$sha" ${prior:+"$prior"} ||
+  bash "$release/hub/prune-releases.sh" "$root" 5 "$sha" ||
     echo 'Could not prune old releases; disk use will grow.' >&2
 fi
 printf 'Dibs release %s active\n' "$sha"
