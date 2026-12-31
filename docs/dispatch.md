@@ -169,6 +169,17 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   `container` set, every bead runs this worker on the host. With `worker_user`
   set it runs as that account instead of the operator, and dispatch also takes
   `needs:host` beads.
+- `fallback_worker` and `host_fallback_worker` (hub-fmjvx): worker argv in the
+  form of `worker` and `host_worker`, run while those cannot run at all, for
+  example when the account is out of credits, its login expired or its provider
+  is down. When a worker fails, dispatch asks it for a one-word turn. If it
+  answers, the failure is the bead's and counts as a try. If it does not, the
+  bead goes back without spending a try and later beads take the fallback, each
+  after asking the configured worker again, until that one answers. Without a
+  fallback the run starts no more beads and ends unhealthy. Either way dispatch
+  files one task under `notification_target` and closes it when the worker
+  answers. A fallback must enforce the same limits as the worker it replaces.
+  Not used with `container`.
 - `container` (hub-uzp4x): `{"image", "codex_home", "hosts"?, "docker"?}` runs
   each worker as a Codex agent inside a Docker container instead of Codex's
   Seatbelt over a host worktree. Absent keeps Seatbelt. The container holds a

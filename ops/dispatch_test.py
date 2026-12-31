@@ -1576,3 +1576,95 @@ os.execv(command[0], command)
         self.assertEqual(run.call_args.args[0], ["sudo", "-n", "-u", "_dibsworker", "/usr/bin/env",
                                                  "/bin/kill", "-s", "KILL", "--", "-4321"])
         killpg.assert_called_once()
+
+
+def shell_worker(script, name):
+    """A worker argv: the brief on stdin, its own name as $0 and the report path as $1."""
+    return ["/bin/sh", "-c", script, name, "{report}"]
+
+
+class WorkerFallback(unittest.TestCase):
+    """hub-fmjvx: a worker that cannot run at all (out of credits, logged out, provider down)
+    must not cost each bead its tries. Dispatch asks the worker for one small turn instead of
+    reading its error text."""
+    DONE = shell_worker("""cat >/dev/null; printf '{"result":"done","summary":"%s"}' "$0" > "$1" """, "main")
+    SPARE = DONE[:3] + ["spare", "{report}"]
+    DOWN = shell_worker("cat >/dev/null; exit 7", "down")
+    # Completes the one-word turn but fails the bead's own brief.
+    PICKY = shell_worker('grep -q "single word ok" && exit 0; exit 7', "picky")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        patcher = patch.object(d, "LOG", self.tmp)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(d.IDLE.clear)
+        self.runs = 0
+
+    def work(self, worker, fallback=None):
+        self.runs += 1
+        root = self.tmp / f"repo{self.runs}"  # each bead gets a fresh checkout
+        root.mkdir()
+        with patch.object(d, "WORKER", worker), patch.object(d, "FALLBACK_WORKER", fallback):
+            return d.work(task(), "org/app", root, "abc")
+
+    def test_fallback_takes_beads_until_the_worker_answers_again(self):
+        with self.assertRaises(d.WorkerDown):
+            self.work(self.DOWN, self.SPARE)
+        self.assertTrue(d.worker_down().exists())
+        self.assertEqual(self.work(self.DOWN, self.SPARE)["summary"], "spare")
+        self.assertEqual(self.work(self.DONE, self.SPARE)["summary"], "main")
+        self.assertFalse(d.worker_down().exists(), "the worker answered, so the fallback stops")
+
+    def test_a_failure_of_a_worker_that_still_answers_is_the_beads(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.work(self.PICKY, self.SPARE)
+        self.assertFalse(d.worker_down().exists())
+
+    def test_without_a_fallback_the_bead_waits(self):
+        for _ in range(2):
+            with self.assertRaises(d.WorkerDown):
+                self.work(self.DOWN)
+        self.assertEqual(self.work(self.DONE)["summary"], "main")
+
+    def test_a_worker_that_cannot_run_costs_the_bead_no_try(self):
+        for fallback, idle in ((None, True), (self.SPARE, False)):
+            with self.subTest(fallback=fallback):
+                d.IDLE.clear()
+                hub = Hub([task(dispatch_attempts=1, dispatch_cycles=1)])
+                with (
+                    hub.dispatch(d),
+                    patch.object(d, "FALLBACK_WORKER", fallback),
+                    patch.object(d, "checkout", return_value=(self.tmp, "abc")),
+                    patch.object(d, "work", side_effect=d.WorkerDown("cannot run")),
+                    patch.object(d, "worker_dependencies"),
+                    patch.object(d, "discard"),
+                ):
+                    self.assertIs(d.dispatch(task(dispatch_attempts=1, dispatch_cycles=1), "org/app"), False)
+                    last = hub.matching("bdh", "update", "hub-43")[-1]
+                    self.assertIn("dispatch_attempts=1", last)
+                    self.assertIn("dispatch_cycles=1", last)
+                    self.assertFalse([u for u in hub.matching("bdh", "update") if "--append-notes" in u])
+                    claims = len([u for u in hub.matching("bdh", "update") if "--claim" in u])
+                    d.dispatch(task(), "org/app")
+                    after = len([u for u in hub.matching("bdh", "update") if "--claim" in u])
+                self.assertEqual(after - claims, 0 if idle else 1, "with no fallback the run starts no more beads")
+
+    def test_one_task_tells_the_owner_and_closes_when_the_worker_answers(self):
+        hub = Hub()
+        d.worker_down().touch()
+        with hub.dispatch(d):
+            d.alert_worker_down({})
+        create, = hub.matching("bdh", "create")
+        ref = create[create.index("--external-ref") + 1]
+        self.assertTrue(ref.startswith("dispatch:worker-down:"))
+        hub.reply("bdh", "list", "--status", "open", value=[dict(id="alert", external_ref=ref)])
+        with hub.dispatch(d):
+            d.alert_worker_down({})
+        self.assertEqual(len(hub.matching("bdh", "create")), 1)
+        d.worker_down().unlink()
+        with hub.dispatch(d):
+            d.alert_worker_down({})
+        self.assertEqual([c[2] for c in hub.matching("bdh", "close")], ["alert"])

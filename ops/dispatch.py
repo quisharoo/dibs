@@ -659,6 +659,57 @@ def worker_argv(value, name):
 # held back only by its brief. With worker_user it runs as that account, which
 # cannot reach the operator's home, and may also take needs:host work.
 HOST_WORKER = None
+
+# Optional dispatch.json "fallback_worker" and "host_fallback_worker" (hub-fmjvx):
+# argv in the form of "worker" and "host_worker", run while those cannot run at
+# all: the account is out of credits, its login expired or its provider is down.
+FALLBACK_WORKER = None
+HOST_FALLBACK_WORKER = None
+# One small turn that any worker able to run completes. Dispatch asks the worker
+# itself instead of reading its error text, which differs by provider and version.
+PROBE = "Reply with the single word ok. Do not read or change any file."
+# Set when the worker is down and no fallback can take the bead: the run starts no more.
+IDLE = threading.Event()
+
+
+class WorkerDown(RuntimeError):
+    """The configured worker cannot run, so its failure says nothing about the bead."""
+
+
+def worker_down():
+    """Present while the configured worker cannot run. A file, so the next run knows."""
+    return LOG / "worker-down"
+
+
+def run_available(run, worker, fallback, text, log):
+    """Run the configured worker, or the fallback while that one cannot run at all.
+    A failed worker is asked for one small turn: if it answers, the failure was
+    the bead's and counts as before. If it does not, the bead goes back unspent
+    and later beads take the fallback, each from a clean checkout, until the
+    configured worker answers again."""
+    def answers():
+        try:
+            run(worker, PROBE)
+        except subprocess.CalledProcessError:
+            return False
+        return True
+
+    down = worker_down()
+    if down.exists() and answers():
+        down.unlink(missing_ok=True)
+        print("The configured worker runs again", file=log, flush=True)
+    if not down.exists():
+        try:
+            return run(worker, text)
+        except subprocess.CalledProcessError:
+            if answers():
+                raise
+            down.touch()
+            raise WorkerDown("The configured worker failed and could not complete a one-word turn") from None
+    if fallback is None:
+        raise WorkerDown("The configured worker still cannot complete a one-word turn")
+    print("The configured worker cannot run: running the fallback worker", file=log, flush=True)
+    run(fallback, text)
 SANDBOX_ACCESS = "You are in a sandbox with no network or host access."
 HOST_ACCESS = """You are on the dispatch host, not in a sandbox: you may use its build tools and simulators and read
   Actions runs with gh (read only). Leave the machine as you found it."""
@@ -765,13 +816,20 @@ def work(row, repo, root, sha):
             env["PATH"] = str(Path(node).resolve().parent) + os.pathsep + env["PATH"]
         if WORKER_USER:
             (root / SCRATCH).mkdir(exist_ok=True)
-            if output.is_symlink() or output.exists():
-                output.unlink()
         host = host_work(row)
         if CONTAINER and not host:
             return container_work(row, repo, root, sha, env, log)
-        args, writes_report = worker_command(root, output, HOST_WORKER if host else None)
-        args = as_worker_user(args, env)
+        writes_report = None
+
+        def run(worker, text):
+            nonlocal writes_report
+            if output.is_symlink() or output.exists():
+                output.unlink()  # A probe or an earlier worker left one.
+            args, writes_report = worker_command(root, output, worker)
+            with contextlib.ExitStack() as files:
+                stdout = log if writes_report else files.enter_context(output.open("x"))
+                run_worker(as_worker_user(args, env), env, stdout, log, root, text)
+
         login = account_login() if WORKER_USER else set()
         if WORKER_USER:
             # Otherwise a login kept elsewhere, such as a keychain, would look checked.
@@ -779,11 +837,11 @@ def work(row, repo, root, sha):
                   "No Codex login in the worker account's .codex/auth.json, so its output is not checked for one",
                   file=log, flush=True)
         with contextlib.ExitStack() as stack:
-            stdout = log if writes_report else stack.enter_context(output.open("x"))
             if WORKER_USER:
                 stack.callback(reclaim_checkout, repo, root)
                 lend_checkout(row, root, sha)
-            run_worker(args, env, stdout, log, root, brief(row, repo, sha))
+            run_available(run, HOST_WORKER if host else None, HOST_FALLBACK_WORKER if host else FALLBACK_WORKER,
+                          brief(row, repo, sha), log)
         # The operator can read files the worker cannot, so never follow its link to one.
         if WORKER_USER and ((root / SCRATCH).is_symlink() or output.is_symlink() or not output.is_file()):
             raise Refusal("Unexpected worker report")
@@ -1420,6 +1478,8 @@ def event(ident, state):
 
 def dispatch(row, default, hub_slug="beads-hub"):
     ident = row["id"]
+    if IDLE.is_set():
+        return False
     caller = dict(BEADS_CALLER="dispatch", BEADS_CALLER_SESSION=uuid.uuid4().hex)
     if threading.current_thread() is threading.main_thread():
         os.environ.update(caller)
@@ -1508,6 +1568,14 @@ def dispatch(row, default, hub_slug="beads-hub"):
                         save_stuck(ident, note)
                 finally:
                     record_worker_session(ident, start)
+            except WorkerDown as down:
+                # Not the bead's failure: give the try back, or an outage parks the whole queue.
+                if not (FALLBACK_WORKER or HOST_FALLBACK_WORKER):
+                    IDLE.set()
+                event(ident, f"{down}. See {log_ref(ident)}")
+                call("bdh", "update", ident, "--set-metadata", f"dispatch_attempts={attempts}",
+                     "--set-metadata", f"dispatch_cycles={cycles}")
+                return False
             except subprocess.TimeoutExpired:
                 # communicate() reports the deadline left, a hair under the limit; name the limit.
                 note = f"Dispatch worker timeout after {WORKER_TIMEOUT}s. See {log_ref(ident)}"
@@ -1644,6 +1712,33 @@ def close_unqueued(operator, labels):
                  f"{row['id']} was queued, claimed or closed, or is no longer P1.")
 
 
+WORKER_DOWN = "dispatch:worker-down:"
+
+
+def alert_worker_down(operator):
+    """One open task while the configured worker cannot run, closed once it runs again."""
+    target = operator.get("notification_target", "ops")
+    alerts = [item for item in board("list", "--status", "open", "--label", target, "--limit", "0")
+              if str(item.get("external_ref") or "").startswith(WORKER_DOWN)]
+    down = worker_down()
+    if not down.exists():
+        for item in alerts:
+            call("bdh", "close", item["id"], "--reason", "The configured worker runs again.")
+    elif not alerts:
+        own = target
+        if target != "personal" and not target.startswith("repo:"):
+            own += ",repo:" + operator.get("hub_slug", "beads-hub")
+        spare = FALLBACK_WORKER or HOST_FALLBACK_WORKER
+        since = datetime.datetime.fromtimestamp(down.stat().st_mtime, datetime.timezone.utc)
+        board("create", "Dispatch's worker cannot run", "--type", "task", "--priority", "2" if spare else "1",
+              "--external-ref", WORKER_DOWN + since.strftime("%Y%m%dT%H%M%SZ"), "--labels", own,
+              "-d", "The configured dispatch worker failed and could not complete a one-word turn. Its account may "
+                    "be out of credits, its login expired or its provider down. "
+                    + ("The fallback worker takes the queue until it answers." if spare else
+                       "No fallback_worker is set, so the queue waits and no bead loses a try."),
+              "--acceptance", "The configured worker completes a turn. Dispatch then closes this task itself.")
+
+
 def ready_candidates(labels, seen, operator):
     rows = board("ready", "--label-any", ",".join(labels), "--unassigned", "--limit", "0")
     if not isinstance(rows, list):
@@ -1763,6 +1858,10 @@ def main(argv=None):
         WORKER = worker_argv(operator.get("worker"), "worker")
         global HOST_WORKER
         HOST_WORKER = worker_argv(operator.get("host_worker"), "host_worker")
+        global FALLBACK_WORKER
+        FALLBACK_WORKER = worker_argv(operator.get("fallback_worker"), "fallback_worker")
+        global HOST_FALLBACK_WORKER
+        HOST_FALLBACK_WORKER = worker_argv(operator.get("host_fallback_worker"), "host_fallback_worker")
         global WORKER_USER
         WORKER_USER = worker_user(operator.get("worker_user"))
         global CONTAINER
@@ -1792,10 +1891,11 @@ def main(argv=None):
         except Exception as error:
             status = 1
             report_error("unqueued P1 bugs", error)
-        if workers > 1:
-            return max(status, dispatch_parallel(labels, default, operator, workers))
         seen = set()
         while True:
+            if workers > 1:
+                status = max(status, dispatch_parallel(labels, default, operator, workers))
+                break
             candidates, failed = ready_candidates(labels, seen, operator)
             if failed:
                 status = 1
@@ -1814,6 +1914,11 @@ def main(argv=None):
             except Exception as error:
                 status = 1
                 report_error(ident, error)
+        try:
+            alert_worker_down(operator)
+        except Exception as error:
+            status = 1
+            report_error("worker down alert", error)
         return status
 
 

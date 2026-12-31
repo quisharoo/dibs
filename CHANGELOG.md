@@ -19,6 +19,10 @@ what counts as the public interface.
 
 ### Added
 
+- Dispatch keeps working when its worker cannot run at all, such as when the
+  account is out of credits. Set `fallback_worker` and `host_fallback_worker` in
+  `dispatch.json` to name a second worker. Without them the queue waits and no
+  task loses a try. See [dispatch](docs/dispatch.md).
 - A hub with a private Harbour says where it is: the owner page links to it,
   `dibs open harbour` prints and opens it, and `dibs health` prints it as
   `harbour_page=`. The hub reads the address from `HARBOUR_HOST` in
