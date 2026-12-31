@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Dibs Live</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='5' fill='none' stroke='%23e8553a' stroke-width='5'/></svg>">
+<style>
+  /* Views recolour the shell by setting --ground, --ink and --panel. */
+  :root { --ground: #17352f; --ink: #f1e8d2; --panel: #0e2521; --hot: #e8553a; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; overflow: hidden; background: var(--ground); color: var(--ink);
+    font: 500 14px/1.4 'Avenir Next', 'Gill Sans', sans-serif; }
+  #view { position: absolute; inset: 0; }
+  #view canvas { width: 100%; height: 100%; display: block; }
+  header { position: absolute; inset: 0 0 auto; z-index: 2; display: flex; align-items: center; gap: 18px;
+    padding: 12px 20px; pointer-events: none; }
+  header > * { pointer-events: auto; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 5px 2px; cursor: pointer; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+  #views { display: flex; gap: 14px; font: 700 20px/1 'Futura', 'Avenir Next', sans-serif; }
+  #views button { opacity: .45; text-transform: capitalize; }
+  #views button[aria-pressed=true] { opacity: 1; box-shadow: 0 3px 0 var(--hot); }
+  #repos { display: flex; gap: 12px; margin-left: auto; font-size: 13px; overflow: hidden; white-space: nowrap; }
+  #repos button::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px;
+    border: 3px solid var(--c); border-radius: 50%; vertical-align: -1px; box-sizing: content-box; }
+  #repos.on button:not([aria-pressed=true]) { opacity: .35; }
+  #time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #time.bad { background: var(--hot); color: #fff; padding: 5px 10px; border-radius: 4px; }
+  #play { border: 1.5px solid currentColor; border-radius: 99px; padding: 3px 13px; white-space: nowrap; }
+  #tip { position: fixed; z-index: 5; max-width: 285px; padding: 7px 10px; border-radius: 4px;
+    background: var(--ink); color: var(--panel); font-size: 13px; pointer-events: none; }
+  #card { position: absolute; z-index: 4; right: 20px; bottom: 20px; width: min(400px, calc(100vw - 40px));
+    max-height: 68vh; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; padding: 20px 22px; background: var(--panel); color: var(--ink);
+    border-radius: 6px; border-top: 6px solid var(--c); }
+  #card h2 { margin: 4px 0 10px; font: 700 19px/1.25 'Avenir Next', sans-serif; text-wrap: balance; }
+  #card p { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #card .ask { padding: 10px 12px; background: var(--hot); color: #fff; border-radius: 4px; }
+  #card .about { opacity: .8; font-size: 13px; }
+  #card a { color: inherit; font-weight: 700; }
+  #card button { text-decoration: underline; margin-right: 14px; }
+  @media(max-width:600px),(max-height:520px) {
+    #card {left:12px;right:12px;bottom:12px;width:auto;max-height:calc(100dvh - 84px);padding:16px;border-radius:14px}
+    #card p,#card .about {font-size:15px;line-height:1.45}
+    #card button,#card a {display:inline-flex;align-items:center;min-height:44px}
+    header {gap:12px;padding:12px}
+    #repos {display:none}
+    #views {gap:10px;font-size:16px}
+    #play {margin-left:auto;font-size:12px}
+    #time {font-size:12px}
+  }
+</style>
+<div id="view"></div>
+<header>
+  <nav id="views" aria-label="Views"></nav>
+  <span id="time" role="status"></span>
+  <button id="play"></button>
+  <div id="repos" aria-label="Filter by repo"></div>
+</header>
+<div id="tip" hidden></div>
+<aside id="card" hidden></aside>
+<script type="module" src="./index.js"></script>
+</html>

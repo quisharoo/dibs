@@ -1,0 +1,145 @@
+#dibs-coast .fleet, #dibs-coast .shade {
+  position:absolute; inset:0; pointer-events:none; z-index:1;
+}
+#dibs-coast .fleet button {
+  position:absolute; transform:translate(-50%,-50%); pointer-events:auto; cursor:pointer;
+  background:transparent; color:inherit; border:0; border-radius:50%; padding:0;
+}
+#dibs-coast :focus-visible { outline:2px solid #ffdc9c; outline-offset:3px }
+#dibs-coast .shade {
+  z-index:2; opacity:0; transition:opacity .28s ease;
+  background:radial-gradient(circle at var(--x,50%) var(--y,50%), transparent var(--r,32px), #040d20a1 calc(var(--r,32px) + 70px));
+}
+#dibs-coast.focused .shade {opacity:1}
+#dibs-coast .boat-card {
+  --glass:rgba(13,33,57,.97); --line:rgba(179,210,239,.23);
+  position:absolute; z-index:3; width:min(364px,100% - 24px);
+  background:var(--glass); border:1px solid var(--line); border-radius:19px;
+  box-shadow:0 12px 45px #0108175e,0 2px 6px #0001; overflow-wrap:anywhere;
+  animation:arrive .22s ease-out;
+}
+#dibs-coast .boat-card::after {
+  content:""; position:absolute; left:var(--arrow); bottom:-8px;
+  width:14px; height:14px; transform:translateX(-50%) rotate(45deg);
+  background:#0d2139; border:solid var(--line); border-width:0 1px 1px 0;
+}
+#dibs-coast .boat-body {max-height:var(--room); padding:19px 21px 16px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#597289 transparent}
+#dibs-coast .leave {
+  position:absolute; top:9px; right:10px; height:34px; width:34px;
+  background:#0d2139; color:#bcd3ec; border:0; border-radius:50%; cursor:pointer;
+  display:grid; place-items:center;
+}
+#dibs-coast .leave:hover {background:#233e5d;color:white}
+#dibs-coast .crew {display:flex;align-items:center;gap:8px;color:#c1d6eb;font-size:13px;padding-right:24px}
+#dibs-coast .crew::before {content:"";width:8px;height:8px;border-radius:50%;background:#90d3ff;box-shadow:0 0 10px #90d3ff55}
+#dibs-coast .boat-card h2 {margin:9px 16px 13px 0;font-weight:600;font-size:18px;line-height:1.28;letter-spacing:-.24px;text-wrap:pretty}
+#dibs-coast .boat-card a {color:#abdffe;text-decoration:none}
+#dibs-coast .boat-card a:hover {text-decoration:underline;text-underline-offset:3px}
+#dibs-coast .boat-card .pull {font-weight:600;font-size:13px}
+#dibs-coast .pull[data-tone=warning], #dibs-coast .boat-card .gate {color:#ffcb87}
+#dibs-coast .pull[data-tone=good] {color:#95e0c3}
+#dibs-coast .boat-card p {margin:9px 0 0;color:#e3edf8;font-weight:400;line-height:1.42}
+#dibs-coast .details {display:flow-root}
+#dibs-coast .boat-card .pull[hidden] + .excerpt {margin-top:0}
+#dibs-coast .boat-card p.loading, #dibs-coast .entries p.loading {
+  display:flex;align-items:center;min-height:44px;margin:0;color:#b6cde2;font-size:13px;
+}
+#dibs-coast .loading::after {
+  content:"";display:inline-block;vertical-align:middle;width:3px;height:3px;border-radius:50%;
+  margin:0 16px 0 7px;background:currentColor;box-shadow:6px 0,12px 0;opacity:.5;
+}
+@media (prefers-reduced-motion:no-preference) {
+  #dibs-coast .loading::after {animation:tide 1.65s ease-in-out infinite}
+  #dibs-coast .boat-card[aria-busy=true]:not(.initial) .crew::before {
+    animation:breathe 1.6s ease-in-out .18s infinite;
+  }
+}
+@keyframes tide {
+  0%,100% {background:currentColor;box-shadow:6px 0 #b6cde28c,12px 0 #b6cde244;opacity:.85}
+  33% {background:#b6cde28c;box-shadow:6px 0 currentColor,12px 0 #b6cde28c;opacity:.9}
+  66% {background:#b6cde244;box-shadow:6px 0 #b6cde28c,12px 0 currentColor;opacity:.85}
+}
+@keyframes breathe {50% {opacity:.4;transform:scale(.82)}}
+#dibs-coast .next b {color:#ffe2ae;font-size:13px;font-weight:600;margin-right:4px}
+#dibs-coast .ages {margin-top:15px;color:#acc3d9;font-size:12px;font-variant-numeric:tabular-nums}
+#dibs-coast .boat-card footer {display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;font-size:13px;margin-top:13px;border-top:1px solid #bfd9f426;padding-top:13px}
+@keyframes arrive {from {opacity:0;transform:translateY(7px)}}
+@media (prefers-reduced-motion:reduce) {
+  #dibs-coast .boat-card {animation:none}
+  #dibs-coast .shade {transition:none}
+}
+
+#dibs-coast [hidden] {display:none!important}
+#dibs-coast { -webkit-text-size-adjust:100%; text-size-adjust:100% }
+#dibs-coast button,#dibs-coast a,#dibs-coast canvas {touch-action:manipulation}
+#dibs-coast .key > *,#dibs-coast .log button {
+  font:inherit; color:inherit; background:none; border:none; padding:0;
+  -webkit-tap-highlight-color:transparent; text-decoration:none; text-align:left;
+  min-height:46px; pointer-events:auto;
+}
+#dibs-coast .key button:enabled,#dibs-coast .log button {cursor:pointer}
+#dibs-coast .beacon {position:absolute;width:60px;transform:translateX(-50%);border-radius:20px;min-height:44px}
+#dibs-coast.focused .key > *,#dibs-coast.focused .beacon {pointer-events:none}
+#dibs-coast .boat-card.star::after {top:-8px;bottom:auto;transform:translateX(-50%) rotate(225deg)}
+#dibs-coast .star .crew::before {background:#ffe5b4;box-shadow:0 0 10px #ffe5b460}
+#dibs-coast .boat-card footer {display:flex;justify-content:start;column-gap:20px;align-items:center}
+#dibs-coast .boat-card footer .open-task {margin-right:auto}
+#dibs-coast .log {
+  background:#0d2139; color:#fff1d9; padding:0; border:1px solid #bddcff40; border-radius:20px;
+  width:min(440px,100% - 28px); box-shadow:0 15px 48px #020f2c77; max-height:80dvh;
+  overflow:hidden;
+}
+#dibs-coast .log[open] {display:flex;flex-direction:column;animation:arrive .2s ease-out}
+#dibs-coast .log::backdrop {background:#040d209c}
+#dibs-coast .log header {display:flex;align-items:center;justify-content:space-between;padding:10px 8px 10px 20px}
+#dibs-coast .log h2 {margin:0;font:600 18px/1.26 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.3px}
+#dibs-coast .log header button {font-size:27px;font-weight:300;color:#c3d6e8;text-align:center;width:46px}
+#dibs-coast .log .entries {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#597289 transparent}
+#dibs-coast .entries button {
+  display:block;position:relative;width:100%;border-top:1px solid #bddcff21;
+  padding:13px 46px 13px 20px;font-size:15px;line-height:1.35;color:#e3edf8;overflow-wrap:anywhere;
+}
+#dibs-coast .entries button:focus-visible {outline-offset:-3px}
+#dibs-coast .entries button::after {content:"›";position:absolute;right:21px;top:50%;transform:translateY(-50%);font-size:22px;color:#99b8d5}
+#dibs-coast .entries small {display:block;font-size:12px;color:#abc4db;margin-top:5px}
+#dibs-coast .entries article {padding:0 20px 14px;overflow-wrap:anywhere}
+#dibs-coast .entries h3 {font-size:19px;line-height:1.28;margin:8px 0 18px}
+#dibs-coast .entries h4 {margin:14px 0 4px;color:#ffdfaf;font-size:14px}
+#dibs-coast .entries p {margin:0 0 10px;white-space:pre-wrap;color:#e3edf8;font:400 15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif}
+#dibs-coast .entries a {display:inline-flex;align-items:center;color:#abdffe;min-height:44px;text-underline-offset:3px}
+@media (hover:hover) {
+  #dibs-coast .entries button:hover {background:#193350}
+  #dibs-coast .key button:enabled:hover span,#dibs-coast .key a[href]:hover span {text-decoration:underline;text-underline-offset:4px}
+}
+@media (max-width:600px),(max-height:520px),(pointer:coarse) {
+  #dibs-coast .boat-card {width:min(378px,100% - 24px)}
+  #dibs-coast .boat-body {padding:17px 18px 6px}
+  #dibs-coast .boat-card h2 {margin:9px 16px 3px 0}
+  #dibs-coast .boat-card p {margin:6px 0 0;font-size:15px}
+  #dibs-coast .boat-card a {display:inline-flex;min-height:46px;align-items:center;font-size:14px}
+  #dibs-coast .boat-card .pull {font-size:14px}
+  #dibs-coast .boat-card footer {margin-top:10px;padding-top:1px;column-gap:14px}
+  #dibs-coast .ages {margin-top:11px;line-height:1.5}
+  #dibs-coast .leave {width:44px;height:44px;right:4px;top:4px}
+  #dibs-coast .clock {font-size:12px}
+  #dibs-coast .boat-body {max-height:calc(var(--room) - env(safe-area-inset-top))}
+}
+@media (max-width:600px) {
+  #dibs-coast .log {margin:auto 0 0;width:100%;max-width:none;max-height:78dvh;border-radius:22px 22px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+  #dibs-coast .boat-card.star {
+    left:10px!important;right:10px!important;width:auto;top:auto!important;bottom:max(12px,env(safe-area-inset-bottom))!important;
+  }
+  #dibs-coast .boat-card.star::after {display:none}
+  #dibs-coast .star .boat-body {max-height:60dvh}
+}
+@media (max-height:520px) {
+  #dibs-coast .boat-card,#dibs-coast .boat-card.star {
+    top:50%!important;bottom:auto!important;transform:translateY(-50%);animation:none;
+  }
+  #dibs-coast .boat-card::after {display:none}
+  #dibs-coast .boat-card .boat-body {max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+  #dibs-coast .caption {padding-bottom:max(4px,env(safe-area-inset-bottom))}
+}
+@media (prefers-reduced-motion:reduce) {
+  #dibs-coast .log[open] {animation:none}
+}

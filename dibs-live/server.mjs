@@ -1,0 +1,229 @@
+// Dibs Live: polls the dibs CLI (read only) and streams changes to the browser.
+// No dependencies. Polls only while someone is watching.
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { readFile, readdir } from 'node:fs/promises';
+import { watch } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
+import { progress, latestNote } from './progress.mjs';
+import { allowed, visible, privateEvent } from './harbour.mjs';
+
+const PORT = Number(process.env.PORT ?? 4747);
+const DIBS = process.env.DIBS_BIN ?? 'dibs';
+const POLL = 5_000;
+const RESYNC = 10 * 60_000; // catches deletions, which deltas cannot show
+const DAY = 24 * 3600_000;
+const PUBLIC = join(import.meta.dirname, 'public');
+const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, process.env.ALLOW_HOST]);
+const route={host:process.env.HARBOUR_HOST,login:process.env.HARBOUR_LOGIN};
+
+const dibs = (...args) =>
+  new Promise((ok, fail) =>
+    execFile(DIBS, args, { maxBuffer: 1 << 27, timeout: 45_000 }, (err, out, stderr) =>
+      err ? fail(new Error((stderr || err.message).trim().split('\n').pop())) : ok(out)
+    )
+  );
+const json = async (...args) => JSON.parse(await dibs(...args, '--json'));
+const ago = (ms) => new Date(Date.now() - ms).toISOString().replace(/\.\d+Z$/, 'Z');
+
+/** Raw issues by id, and the normalised beads last sent to browsers. */
+let raw = new Map();
+let beads = new Map();
+let link = { ok: false, error: 'connecting', at: null };
+let ownerPage = null;
+let lastFull = 0;
+let lastDelta = 0;
+const viewers = new Set();
+
+const recent = (since) =>
+  json('list', '--all', '--include-gates', '--brief', '--limit', '0', '--updated-after', since);
+
+function normalise(issue, activity) {
+  const { id, status } = issue;
+  const claim = activity.claims.get(id);
+  const asks = activity.asks.get(id) ?? [];
+  const lane =
+    status === 'closed' ? 'done'
+    : status === 'in_progress' ? 'working'
+    : asks.length ? 'you'
+    : status === 'deferred' ? 'deferred'
+    : status === 'blocked' || activity.blocked.has(id) ? 'blocked'
+    : 'open';
+  const who = claim?.assignee ?? issue.assignee ?? null;
+  const labels = issue.labels ?? [];
+  return {
+    id, lane, who, labels, asks,
+    title: issue.issue_type === 'gate' ? (asks[0]?.headline ?? issue.title) : issue.title,
+    repo: labels.find((l) => l.startsWith('repo:'))?.slice(5)
+      ?? (labels.includes('personal') ? 'personal' : 'unlabelled'),
+    priority: issue.priority,
+    type: issue.issue_type,
+    created: Date.parse(issue.created_at),
+    started: issue.started_at ? Date.parse(issue.started_at) : null,
+    closed: issue.closed_at ? Date.parse(issue.closed_at) : null,
+    lease: claim?.lease_expires_at ? Date.parse(claim.lease_expires_at) : null,
+    expired: activity.expired.has(id)
+  };
+}
+
+async function poll() {
+  const full = Date.now() - lastFull > RESYNC;
+  const started = Date.now();
+  const [lists, act] = await Promise.all([
+    full
+      ? Promise.all([json('list', '--include-gates', '--brief', '--limit', '0'), recent(ago(DAY))])
+      : Promise.all([recent(ago(started - lastDelta + 60_000))]), // overlap covers clock skew
+    json('activity')
+  ]);
+  if (full) raw = new Map();
+  for (const issue of lists.flat()) raw.set(issue.id, issue);
+  for (const [id, i] of raw)
+    if (i.status === 'closed' && Date.parse(i.closed_at) < Date.now() - DAY) raw.delete(id);
+  lastDelta = started;
+  if (full) lastFull = started;
+
+  const activity = {
+    claims: new Map([...act.work.current, ...act.work.expired].map((c) => [c.id, c])),
+    expired: new Set(act.work.expired.map((c) => c.id)),
+    blocked: new Set(act.work.blocked.map((b) => b.id)),
+    asks: Map.groupBy(act.inbox.items, (i) => i.blocks ?? i.id)
+  };
+  const next = new Map();
+  for (const issue of raw.values()) {
+    // A gate shows as an ask on the bead it blocks, or on its own if it blocks nothing known.
+    if (issue.issue_type === 'gate' && !(issue.status !== 'closed' && activity.asks.has(issue.id))) continue;
+    next.set(issue.id, normalise(issue, activity));
+  }
+  const changed = [...next.values()].filter((b) => JSON.stringify(b) !== JSON.stringify(beads.get(b.id)));
+  const gone = [...beads.keys()].filter((id) => !next.has(id));
+  const first = beads.size === 0;
+  beads = next;
+  link = { ok: true, error: null, at: Date.now(), requests: act.inbox.count };
+  if (first) send('snapshot', snapshot());
+  else send('delta', { changed, gone, link });
+}
+
+const snapshot = () => ({ beads: [...beads.values()], link, ownerPage });
+const stream = (res, event, data) => {
+  const payload=res.harbour ? privateEvent(event,data) : data;
+  res.write('event: '+event+'\ndata: '+JSON.stringify(payload)+'\n\n');
+};
+const send = (event, data) => {
+  for (const res of viewers) stream(res,event,data);
+};
+
+let running = false;
+async function loop() {
+  if (running) return;
+  running = true;
+  while (viewers.size) {
+    let wait = POLL;
+    try {
+      await poll();
+    } catch (err) {
+      link = { ok: false, error: 'Dibs unavailable', at: link.at };
+      send('link', link);
+      wait = 15_000;
+    }
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  running = false;
+}
+
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+
+// Only visible boat cards ask for details. Share simultaneous reads and discard
+// the cache on a new claim, task revision or change to a pending decision.
+const details = new Map();
+async function boatDetails(bead) {
+  const key = JSON.stringify([bead.lane, bead.who, raw.get(bead.id)?.updated_at, bead.asks]);
+  const cached = details.get(bead.id);
+  if (cached?.key === key && cached.until > Date.now()) return cached.promise;
+  const promise = (async () => {
+    const [task] = await json('show', bead.id, '--brief-deps', '--include-comments');
+    if (task?.id !== bead.id) return null;
+    if (bead.lane==='done' ? task.status!=='closed'
+      : task.status!=='in_progress' || task.assignee!==bead.who) return null;
+    return progress(task, undefined, bead.asks);
+  })();
+  for (const [id, entry] of details) if (entry.until <= Date.now()) details.delete(id);
+  details.set(bead.id, {key, promise, until:Date.now()+20000});
+  return promise;
+}
+
+async function serve(req,res,privateRoute) {
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'");
+  const reply = (code, body, type = 'application/json') =>
+    res.writeHead(code, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store' }).end(body);
+  // Task titles are private: refuse other hostnames, so no website can read this through DNS tricks.
+  if (privateRoute ? !allowed(req.headers,route) : !HOSTS.has(req.headers.host))
+    return reply(403, '{"error":"Forbidden"}');
+  if (req.method !== 'GET') return reply(405, '{"error":"read only"}');
+  try {
+    const { pathname, searchParams } = new URL(req.url, 'http://x');
+    if (pathname === '/events') {
+      res.harbour=privateRoute || searchParams.has('harbour');
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+      viewers.add(res);
+      req.on('close', () => viewers.delete(res));
+      if (beads.size) stream(res,'snapshot',snapshot());
+      else stream(res,'link',link);
+      return loop();
+    }
+    if (pathname === '/views') {
+      const files = (await readdir(join(PUBLIC, 'views'))).filter((f) => f.endsWith('.js'));
+      return reply(200, JSON.stringify(files.map((f) => f.slice(0, -3)).sort()));
+    }
+    const boat = pathname.match(/^\/progress\/(hub-[a-z0-9.]+)$/i)?.[1];
+    if (boat) {
+      const current = () => {
+        const b = beads.get(boat);
+        return link.ok && Date.now()-link.at<30000 && visible(b) ? b : null;
+      };
+      const bead = current();
+      if (!bead) return reply(404, '{"error":"Task no longer visible"}');
+      try {
+        const detail = await boatDetails(bead);
+        const latest=current();
+        if (!detail || latest?.lane!==bead.lane || latest.who!==bead.who) return reply(409, '{"error":"Task changed"}');
+        return reply(200, JSON.stringify({...detail, who:bead.who}));
+      } catch {
+        return reply(502, '{"error":"Could not read the task"}');
+      }
+    }
+    const id = pathname.match(/^\/bead\/([a-z0-9][a-z0-9.-]{0,60})$/i)?.[1];
+    if (id) {
+      if (privateRoute && !visible(beads.get(id))) return reply(404,'{"error":"Task unavailable"}');
+      const active=beads.get(id)?.lane==='working';
+      const [task]=await json('show',id,...(active?['--include-comments']:[]));
+      const {recent}=latestNote(task);
+      const {description,close_reason}=task;
+      return reply(200, JSON.stringify({description,close_reason,latestNote:active?recent?.text:undefined}));
+    }
+    // Yard requires the full backlog. Never render its totals from a scoped feed.
+    const home=privateRoute?'/harbour.html':'/index.html';
+    const file = normalize(pathname==='/' || pathname==='/index.html' ? home : pathname);
+    if (!types[extname(file)]) return reply(404,'{}');
+    return reply(200, await readFile(join(PUBLIC, file)), types[extname(file)] ?? 'application/octet-stream');
+  } catch (err) {
+    return reply(err.code === 'ENOENT' ? 404 : 502, '{"error":"Resource unavailable"}');
+  }
+}
+const hosted=process.env.HARBOUR_PRIVATE==='1';
+if (hosted && !(route.host && route.login)) throw Error('Missing Serve owner or hostname');
+createServer((req,res)=>serve(req,res,hosted)).listen(PORT,'127.0.0.1');
+
+// Edit anything in public/ and every open browser reloads.
+let timer;
+watch(PUBLIC, { recursive: true }, () => {
+  clearTimeout(timer);
+  timer = setTimeout(() => send('reload', {}), 120);
+});
+setInterval(() => { for (const r of viewers) r.write(': hi\n\n'); }, 20_000);
+
+dibs('health')
+  .then((out) => { ownerPage = out.match(/owner_page=(https:\S+)/)?.[1] ?? null; send('owner', { ownerPage }); })
+  .catch(() => {});

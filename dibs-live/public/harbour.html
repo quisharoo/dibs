@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#091831">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Harbour">
+<title>Harbour · Dibs Live</title>
+<link rel="stylesheet" href="./boat.css">
+<style>
+  body {margin:0;background:#091831}
+  #dibs-coast {height:100vh;height:100dvh}
+</style>
+<main id="dibs-coast" aria-label="Dibs Harbour">
+  <style>
+    #dibs-coast {position:relative;overflow:hidden;isolation:isolate;color:#fff4db;background:#091831;font:500 14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;container-type:inline-size}
+    #dibs-coast * {box-sizing:border-box}
+    #dibs-coast canvas {position:absolute;inset:0;width:100%;height:100%;display:block}
+    #dibs-coast .mast {position:absolute;left:max(4.2%,env(safe-area-inset-left));top:max(6.5%,env(safe-area-inset-top) + 10px);display:flex;align-items:center;gap:12px;pointer-events:none}
+    #dibs-coast .mark {display:inline-flex;align-items:center;gap:7px;letter-spacing:-.7px;font-size:clamp(17px,2.7cqw,22px);font-weight:620}
+    #dibs-coast .mark svg {width:1em;height:1em}
+    #dibs-coast .clock {font-size:clamp(10px,1.65cqw,13px);letter-spacing:.02em;color:#d4deeb;font-variant-numeric:tabular-nums}
+    #dibs-coast .caption {position:absolute;inset:auto 0 0;padding:48px max(4.2%,env(safe-area-inset-right)) max(2.5%,12px,env(safe-area-inset-bottom)) max(4.2%,env(safe-area-inset-left));background:linear-gradient(transparent,rgba(5,16,36,.94));pointer-events:none}
+    #dibs-coast .key {display:flex;align-items:center;gap:clamp(12px,3cqw,30px);color:#e0eafa}
+    #dibs-coast .key > * {display:flex;align-items:center;gap:7px;font-size:clamp(12px,1.75cqw,15px)}
+    #dibs-coast .key .lamp {margin-left:auto;color:#ffcc87}
+    #dibs-coast .key svg {width:18px;height:18px;flex-shrink:0}
+    #dibs-coast .detail {max-width:620px;display:none;background:rgba(7,22,44,.94);border-radius:11px;padding:12px 16px;box-shadow:0 6px 25px #0002;overflow-wrap:anywhere}
+    #dibs-coast .detail small {color:#b5c8de;display:block;margin-bottom:3px;letter-spacing:.02em;font-size:12px}
+    #dibs-coast .detail strong {font-size:clamp(13px,1.8cqw,16px);font-weight:500;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+    #dibs-coast .caption.inspect .detail {display:block}
+    #dibs-coast .caption.inspect .key {display:none}
+    @container(max-width:530px) {
+      #dibs-coast .key {justify-content:space-between;gap:4px}
+      #dibs-coast .key > * {flex-direction:column;justify-content:center;gap:5px;font-size:clamp(11px,3.2cqw,13px)}
+      #dibs-coast .key .lamp {margin-left:0}
+      #dibs-coast .mast {gap:8px}
+    }
+  </style>
+  <canvas role="img" aria-label="Boats show claimed work. Stars mark tasks closed in the last day. A golden lighthouse means Dibs has requests for you."></canvas>
+  <div class="fleet" role="group" aria-label="Claimed tasks"></div>
+  <a class="beacon" hidden aria-label="Open requests in Dibs" target="_blank" rel="noopener noreferrer"></a>
+  <div class="shade"></div>
+  <aside class="boat-card" hidden role="dialog" aria-labelledby="boat-title">
+    <div class="boat-body">
+      <button class="leave" aria-label="Close task details" type="button">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg>
+      </button>
+      <div class="crew"></div>
+      <h2 id="boat-title"></h2>
+      <div class="details">
+        <div class="report" aria-live="polite">
+          <a class="pull" hidden target="_blank" rel="noopener noreferrer"></a>
+          <p class="excerpt"></p>
+          <p class="next"><b></b> <span></span></p>
+        </div>
+        <div class="ages"></div>
+      </div>
+      <footer>
+        <a class="open-task" target="_blank" rel="noopener noreferrer">Dibs Live ↗</a>
+        <a class="checks" hidden target="_blank" rel="noopener noreferrer">Checks ↗</a>
+        <a class="files" hidden target="_blank" rel="noopener noreferrer">Files ↗</a>
+        <a class="gate" hidden target="_blank" rel="noopener noreferrer">Answer ↗</a>
+      </footer>
+    </div>
+  </aside>
+  <dialog class="log" aria-labelledby="log-title">
+    <header><h2 id="log-title"></h2><button aria-label="Close list" type="button">×</button></header>
+    <div class="entries"></div>
+  </dialog>
+  <div class="mast">
+    <div class="mark"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 14l8-12v12H2Zm11-9 6 9h-6z" fill="currentColor" stroke="none"/><path d="M1 17q2.5 2 5 0t5 0 5 0 5 0"/></svg>Harbour</div>
+    <span class="clock loading" role="status">Connecting to Dibs</span>
+  </div>
+  <div class="caption">
+    <div class="key">
+      <button class="claimed" disabled aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 1v15H2zM13 5l8 11h-8zM1 18h22l-4 4H5z"/></svg><span>Claimed work</span></button>
+      <button class="closed" disabled aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C11 9 10 11 0 12c10 1 11 3 12 12 1-9 2-11 12-12C14 11 13 9 12 0"/></svg><span>Closed in 24h</span></button>
+      <a class="lamp" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 1 5 4H7zm-4 6h8v4H8zm0 6h8l2 9H6zM0 5l6 2v3l-6 2zm24 0-6 2v3l6 2z"/></svg><span>Checking Dibs</span></a>
+    </div>
+    <div class="detail"><small></small><strong></strong></div>
+  </div>
+</main>
+<script type="module" src="./harbour.js"></script>
+</html>

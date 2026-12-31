@@ -1,0 +1,17 @@
+[Unit]
+Description=Harbour private read-only task view
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/services/dibs-live
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HARBOUR_PRIVATE=1
+EnvironmentFile=%h/.config/dibs-harbour.env
+ExecStart=/usr/bin/node server.mjs
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
