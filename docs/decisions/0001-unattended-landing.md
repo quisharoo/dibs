@@ -173,6 +173,9 @@ requirements, not guarantees of the current automation.
   Same-vendor Codex review stays.
 - 2026-12-16: a clean re-review resolves the Codex threads it did not raise
   again, after beads-hub#137 and #139 sat red with their P1s fixed.
+- 2026-12-31: ops-sync asks for a re-review only once the other required checks
+  pass and 15 minutes after it first saw the head. 13 of 14 requests in the
+  previous day found nothing, five of them on one PR in 75 minutes (hub-turqh).
 - 2026-12-19: restricted automatic re-review requests to the owner's PRs.
   Previously, updates to any reviewed PR could trigger a request.
 - 2026-12-23: a PR with an open Codex finding needs Codex's re-review even when

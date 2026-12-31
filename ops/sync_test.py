@@ -40,6 +40,12 @@ def check(name, conclusion, status="COMPLETED"):
     return {"name": name, "status": status, "conclusion": conclusion}
 
 
+def first_seen(age=timedelta(hours=1)):
+    """ops-sync's own status on a head, first posted `age` ago."""
+    return {"context": "codex-review", "state": "pending", "description": "",
+            "created_at": (datetime.now(timezone.utc) - age).isoformat().replace("+00:00", "Z")}
+
+
 def ready_behind(**changes):
     return pr(baseRefName="main", mergeStateStatus="BEHIND",
               statusCheckRollup=[check("validation", "SUCCESS"), check("codex-review", "SUCCESS")],
@@ -613,7 +619,7 @@ class AutoMerge(unittest.TestCase):
                     return classic
                 raise RuntimeError("no classic protection")
             if args[1:3] == ("pr", "list"):
-                return prs
+                return [{"statusCheckRollup": [], **item} for item in prs]  # gh always sends the field asked for
             if "/statuses" in path:
                 return list(posted)
             if "comments" in path:
@@ -823,7 +829,8 @@ class AutoMerge(unittest.TestCase):
     def test_failed_earlier_review_requests_once_per_head(self):
         candidate = pr(headRefOid="new", baseRefName="main", author={"login": sync.AUTO_MERGE_AUTHOR})
         for asked in ((), ("new",)):
-            _, writes, _, _ = self.gh([candidate], review="failed", reviewed="old", asked=asked)
+            _, writes, _, _ = self.gh([candidate], review="failed", reviewed="old", asked=asked,
+                                      posted=[first_seen()])
             sync.review_status("o/r", True)
             asks = [w["body"] for w in writes if "body" in w]
             self.assertEqual(len(asks), 0 if asked else 1)
@@ -882,33 +889,58 @@ class AutoMerge(unittest.TestCase):
     def test_a_clear_review_of_an_earlier_commit_does_not_pass_the_head(self):
         # beads-hub#100 review (P1): a push after the review must not ride on it.
         # hub-15tj4: Codex reviews by itself only on open, so ops-sync asks, once per head.
-        pr = {"number": 7, "headRefOid": "new", "baseRefName": "main", "author": {"login": sync.AUTO_MERGE_AUTHOR}}
+        candidate = pr(headRefOid="new", baseRefName="main", author={"login": sync.AUTO_MERGE_AUTHOR})
         changed = {"old": self.patch("a.js", "+one"), "new": self.patch("a.js", "+two")}
         for diffs in (changed, {"new": changed["new"]}, None):  # changed, or the old diff is unreadable
-            seen, writes, armed, arm = self.gh([pr], reviewed="old", diffs=diffs)
+            seen, writes, armed, arm = self.gh([candidate], reviewed="old", diffs=diffs, posted=[first_seen()])
             sync.review_status("o/r", True)
             asks = [w for w in writes if "body" in w]
             self.assertEqual(len(asks), 1, diffs)
             self.assertTrue(asks[0]["body"].startswith("@codex review"))
             self.assertIn(sync.REVIEW_REQUEST.format(sha="new"), asks[0]["body"])
             self.assertEqual([w["state"] for w in writes if "state" in w], ["pending"])
-        seen, writes, armed, arm = self.gh([pr], reviewed="old", diffs=changed, asked=("new",))
+        seen, writes, armed, arm = self.gh([candidate], reviewed="old", diffs=changed, asked=("new",),
+                                            posted=[first_seen()])
         sync.review_status("o/r", True)
         self.assertEqual([w for w in writes if "body" in w], [], "asked again for the same head")
-        seen, writes, armed, arm = self.gh([pr], reviewed="old", diffs=changed)
+        seen, writes, armed, arm = self.gh([candidate], reviewed="old", diffs=changed, posted=[first_seen()])
         sync.review_status("o/r", False)
         self.assertEqual(writes, [], "a dry run asked")
+
+    def test_a_repeat_review_waits_until_the_head_has_settled(self):
+        # hub-turqh: onemore#3867 bought five clean reviews in 75 minutes, one per push.
+        green, minute = check("validation", "SUCCESS"), timedelta(minutes=1)
+        waiting = check("codex-review", None, "PENDING")
+        old = first_seen()
+        for rollup, posted, required, asks in [
+                ([green, waiting], [old], ("validation", "codex-review"), 1),
+                ([green], [first_seen(16 * minute)], ("validation", "codex-review"), 1),
+                ([green], [first_seen(minute), old], ("validation", "codex-review"), 1),  # first post counts
+                ([green], [first_seen(14 * minute)], ("validation", "codex-review"), 0),
+                ([green], [], ("validation", "codex-review"), 0),                         # never seen before
+                ([green], [dict(old, context="other")], ("validation", "codex-review"), 0),
+                ([check("validation", "FAILURE")], [old], ("validation", "codex-review"), 0),
+                ([check("validation", None, "IN_PROGRESS")], [old], ("validation", "codex-review"), 0),
+                ([], [old], ("validation", "codex-review"), 0),                           # check not reported
+                ([], [old], ("codex-review",), 1)]:                                       # no other check to wait for
+            with self.subTest(rollup=rollup, posted=posted, required=required):
+                candidate = pr(headRefOid="new", baseRefName="main", statusCheckRollup=rollup,
+                               author={"login": sync.AUTO_MERGE_AUTHOR})
+                _, writes, _, _ = self.gh([candidate], reviewed="old", posted=posted, required=required)
+                sync.review_status("o/r", True)
+                self.assertEqual(len([w for w in writes if "body" in w]), asks)
+                # Waiting never opens the gate.
+                self.assertEqual([w["state"] for w in writes if "state" in w], ["pending"])
 
     def test_a_clean_receipt_for_the_head_finishes_a_requested_re_review(self):
         # hub-xq6cw: Codex answers ops-sync's request with a receipt and no state
         # marker, so the state still names the first head. dibs#253 stayed pending.
-        pr = {"number": 7, "headRefOid": "bbbbbbbbbb22", "baseRefName": "main",
-              "author": {"login": sync.AUTO_MERGE_AUTHOR}}
+        candidate = pr(headRefOid="bbbbbbbbbb22", baseRefName="main", author={"login": sync.AUTO_MERGE_AUTHOR})
         changed = {"aaaaaaaaaa11": self.patch("a.js", "+one"), "bbbbbbbbbb22": self.patch("a.js", "+two")}
         for receipts, state in [(["bbbbbbbbbb"], "success"),     # receipt names the head (10 chars)
                                 (["aaaaaaaaaa"], "pending"),     # only the earlier head was cleared
                                 ([], "pending")]:
-            _, writes, _, _ = self.gh([pr], reviewed="aaaaaaaaaa11", diffs=changed,
+            _, writes, _, _ = self.gh([candidate], reviewed="aaaaaaaaaa11", diffs=changed,
                                       receipts=receipts, asked=("bbbbbbbbbb22",))
             sync.review_status("o/r", True)
             self.assertEqual([w["state"] for w in writes if "state" in w], [state], receipts)
@@ -997,9 +1029,10 @@ class AutoMerge(unittest.TestCase):
         # onemore#3450: the fix moved the diff out of review scope, so Codex was never
         # asked again and the thread it raised on the earlier commit blocked for a day.
         head = "abcdef1234"
-        pr = {"number": 7, "headRefOid": head, "baseRefOid": "base-sha", "author": {"login": sync.AUTO_MERGE_AUTHOR}}
+        pr = {"number": 7, "headRefOid": head, "baseRefOid": "base-sha", "author": {"login": sync.AUTO_MERGE_AUTHOR},
+              "statusCheckRollup": [check("validation", "SUCCESS")]}
         old = (sync.CODEX, False, "0ld0ld0ld0")
-        out = dict(scope='{"paths": ["shared/*"]}', files=["README.md"], threads=[old])
+        out = dict(scope='{"paths": ["shared/*"]}', files=["README.md"], threads=[old], posted=[first_seen()])
         _, writes, _, _ = self.gh([pr], reviewed="0ld0ld0ld0", **out)
         sync.review_status("o/r", True)
         self.assertEqual([w["state"] for w in writes if "state" in w], ["pending"])
@@ -1019,7 +1052,8 @@ class AutoMerge(unittest.TestCase):
 
     def test_rebase_and_branch_update_carry_only_the_same_net_diff(self):
         old, new = "a" * 40, "b" * 40
-        pr = {"number": 7, "headRefOid": new, "baseRefName": "main", "author": {"login": sync.AUTO_MERGE_AUTHOR}}
+        pr = {"number": 7, "headRefOid": new, "baseRefName": "main", "author": {"login": sync.AUTO_MERGE_AUTHOR},
+              "statusCheckRollup": [check("validation", "SUCCESS")]}
         first = self.patch("a.js", "+one", at=3)
         shifted = self.patch("a.js", "+one", at=40).replace("index 1..2", "index 3..4")
         second = self.patch("b.js", "+two")
@@ -1034,6 +1068,7 @@ class AutoMerge(unittest.TestCase):
                 (new, "", "pending"),
                 (new, None, "pending")]:
             _, writes, _, _ = self.gh([pr], reviewed=old, receipts=[old[:10]], merge_head=merge_head,
+                                      posted=[first_seen()],
                                       diffs={old: first + second, new: diff})
             sync.review_status("o/r", True)
             statuses = [w for w in writes if "state" in w]
@@ -1044,7 +1079,8 @@ class AutoMerge(unittest.TestCase):
 
     def test_rebase_requires_same_ordered_patches_even_with_identical_net_diff(self):
         old, new = "a" * 40, "b" * 40
-        pr = {"number": 7, "headRefOid": new, "author": {"login": sync.AUTO_MERGE_AUTHOR}}
+        pr = {"number": 7, "headRefOid": new, "author": {"login": sync.AUTO_MERGE_AUTHOR},
+              "statusCheckRollup": [check("validation", "SUCCESS")]}
         first, second = self.patch("a.js", "+one"), self.patch("b.js", "+two")
         net = first + second
         for case, commits in [
@@ -1054,7 +1090,7 @@ class AutoMerge(unittest.TestCase):
                 ("dropped", [net]),
                 ("reordered", [second, first])]:
             with self.subTest(case=case):
-                _, writes, _, _ = self.gh([pr], reviewed=old, receipts=[old[:10]],
+                _, writes, _, _ = self.gh([pr], reviewed=old, receipts=[old[:10]], posted=[first_seen()],
                                           diffs={old: net, new: net},
                                           series={old: [first, second], new: commits})
                 sync.review_status("o/r", True)
