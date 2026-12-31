@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -24,48 +31,51 @@ async function backups(t, snapshots) {
 
 /**
  * @param {string} base
- * @param {string} today
  */
-async function prune(base, today) {
-  const run = spawnSync('bash', [SCRIPT, base, today], { encoding: 'utf8' });
+async function prune(base) {
+  const run = spawnSync('bash', [SCRIPT, base], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   return (await readdir(base)).sort();
 }
 
-test('keeps the newest 3 and the newest of each of the last 7 days, and prunes the rest', async (t) => {
+test('keeps exactly the seven newest published snapshots across busy and quiet days', async (t) => {
+  const newest = [
+    '20261001T000000Z',
+    '20261213T100000Z',
+    '20261213T133502Z',
+    '20261214T100335Z',
+    '20261214T201546Z',
+    '20261214T202111Z',
+    '20261214T203402Z'
+  ];
   const base = await backups(t, [
-    '20261214T203402Z',
-    '20261214T202111Z',
-    '20261214T201546Z',
-    '20261214T100335Z', // fourth of the day: not among the newest 3
-    '20261213T133502Z',
-    '20261213T100000Z', // older the same day
-    '20261210T000000Z',
-    '20261208T235959Z', // oldest day in the window
-    '20261207T120000Z', // outside the window
-    '20261129T124806Z'
+    ...newest,
+    '20260930T235959Z',
+    '20260929T000000Z',
+    'abcdefghTijklmnZ'
   ]);
-  assert.deepEqual(await prune(base, '20261214'), [
+  await symlink('.pending.AbC123', join(base, '20261215T000000Z'));
+  const expected = [
     '.pending.AbC123',
-    '20261208T235959Z',
-    '20261210T000000Z',
-    '20261213T133502Z',
-    '20261214T201546Z',
-    '20261214T202111Z',
-    '20261214T203402Z',
+    ...newest,
+    '20261215T000000Z',
+    'abcdefghTijklmnZ',
     'notes.txt'
-  ]);
+  ];
+  assert.deepEqual(await prune(base), expected);
+  assert.deepEqual(await prune(base), expected);
 });
 
-test('never prunes the newest 3 snapshots, however old (backups may have stopped)', async (t) => {
+test('keeps every snapshot when fewer than seven exist, however old', async (t) => {
   const base = await backups(t, [
     '20261001T000000Z',
     '20261002T000000Z',
     '20261003T000000Z',
     '20261004T000000Z'
   ]);
-  assert.deepEqual(await prune(base, '20261214'), [
+  assert.deepEqual(await prune(base), [
     '.pending.AbC123',
+    '20261001T000000Z',
     '20261002T000000Z',
     '20261003T000000Z',
     '20261004T000000Z',
@@ -75,30 +85,9 @@ test('never prunes the newest 3 snapshots, however old (backups may have stopped
 
 test('an empty or missing backups directory is not an error', async (t) => {
   const base = await backups(t, []);
-  assert.deepEqual(await prune(base, '20261214'), [
-    '.pending.AbC123',
-    'notes.txt'
-  ]);
-  const missing = spawnSync(
-    'bash',
-    [SCRIPT, join(base, 'absent'), '20261214'],
-    {
-      encoding: 'utf8'
-    }
-  );
-  assert.equal(missing.status, 0, missing.stderr);
-});
-
-test('refuses a malformed date instead of guessing', async (t) => {
-  const base = await backups(t, ['20261214T203402Z']);
-  const run = spawnSync('bash', [SCRIPT, base, 'tomorrow'], {
+  assert.deepEqual(await prune(base), ['.pending.AbC123', 'notes.txt']);
+  const missing = spawnSync('bash', [SCRIPT, join(base, 'absent')], {
     encoding: 'utf8'
   });
-  assert.equal(run.status, 2);
-  assert.match(run.stderr, /YYYYMMDD/);
-  assert.deepEqual(await readdir(base).then((n) => n.sort()), [
-    '.pending.AbC123',
-    '20261214T203402Z',
-    'notes.txt'
-  ]);
+  assert.equal(missing.status, 0, missing.stderr);
 });
