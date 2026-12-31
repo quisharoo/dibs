@@ -1492,10 +1492,11 @@ os.execv(command[0], command)
     def test_no_simulator_outlives_its_job_however_the_job_ends(self):
         # hub-4jfh6: a job that exited cleanly left its simulator running a UI
         # test for a day. Killing the worker's group cannot stop a simulator.
-        endings = dict(done=("exit 0", None), failed=("exit 3", subprocess.CalledProcessError),
-                       timeout=("sleep 30", subprocess.TimeoutExpired))
-        for ending, (script, error) in endings.items():
-            with self.subTest(ending=ending), patch.object(d, "WORKER_TIMEOUT", 1):
+        # Only the timeout may be short: on a busy machine a job that just exits can take over a second to start.
+        endings = dict(done=("exit 0", None, 60), failed=("exit 3", subprocess.CalledProcessError, 60),
+                       timeout=("sleep 30", subprocess.TimeoutExpired, 1))
+        for ending, (script, error, limit) in endings.items():
+            with self.subTest(ending=ending), patch.object(d, "WORKER_TIMEOUT", limit):
                 tmp, env = self.worker_account()
                 if error:
                     with self.assertRaises(error):
