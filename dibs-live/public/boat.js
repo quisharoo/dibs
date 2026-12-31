@@ -8,7 +8,7 @@ const CARE = {
 };
 export const isLive = (b, now = Date.now()) =>
   b.lane === 'working' && !b.expired && b.lease > now;
-// A failure someone is fixing stays a buoy, so it never shows twice.
+// A failure someone is fixing stays a life ring, so it never shows twice.
 export const isFailing = (b) => !!b.failing && b.lane !== 'done';
 const care = (b) => (CARE[b.care] ?? CARE.nobody)(b.who);
 

@@ -13,10 +13,10 @@ what counts as the public interface.
 
 ### Added
 
-- Harbour shows open failures as red buoys, with the error, who has it and a
-  link to the source. `HARBOUR_FAILURES` adds your own monitors. It says nothing
-  is failing only when ops-sync recently finished a complete pass on the same
-  host, which ops-sync now records in
+- Harbour shows open failures as red life rings, with the error, who has it and
+  a link to the source. `HARBOUR_FAILURES` adds your own monitors. It says
+  nothing is failing only when ops-sync recently finished a complete pass on the
+  same host, which ops-sync now records in
   `~/.local/state/beads-hub/ops-sync-last-run` (`OPS_LAST_RUN`).
 - `dibs-live/` holds Dibs Live and its Harbour view, an optional read-only page
   that shows claimed and recently closed tasks. Set `GITHUB_OWNER` to show PR

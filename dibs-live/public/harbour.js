@@ -22,7 +22,7 @@ function paintHarbour(root, card) {
   let requests = false,
     fresh = false,
     boats = [],
-    buoys = [],
+    rings = [],
     stars = [],
     hits = [],
     hover = '',
@@ -364,24 +364,35 @@ function paintHarbour(root, card) {
     disk(g, -2, -9, 1.65, '#fff1b1');
     g.restore();
   }
-  function buoy(g, x, y, size, phase, t) {
-    const lean = Math.sin(t * 0.7 + phase) * 0.09;
+  // A life ring lying on the water, seen from the shore.
+  function lifeRing(g, x, y, size, phase, t) {
     y += Math.sin(t * 0.8 + phase) * size;
-    reflect(g, x, y + 3 * size, 9 * size, 22 * size, '#ff6b5a', t + phase);
+    reflect(g, x, y + 9 * size, 13 * size, 20 * size, '#ff6b5a', t + phase);
+    // A slow pulse, never a flash.
+    g.globalAlpha = 0.6 + 0.4 * Math.sin(t * 1.3 + phase);
+    glow(g, x, y, 30 * size, '#ff5b4a7a');
+    g.globalAlpha = 1;
     g.save();
     g.translate(x, y);
     g.scale(size, size);
-    g.rotate(lean);
-    path(g, '#e5483d', -10, 0, 10, 0, 8, -8, -8, -8);
-    path(g, '#a52b32', 1, 0, 10, 0, 8, -8, 1, -8);
-    path(g, '#f25a4b', -6, -8, 6, -8, 3, -25, -3, -25);
-    path(g, '#a52b32', 1, -8, 6, -8, 3, -25, 1, -25);
-    path(g, '#ffe4be', -4.9, -14, 4.9, -14, 4.2, -18, -4.2, -18);
-    // A slow pulse, never a flash.
-    g.globalAlpha = 0.6 + 0.4 * Math.sin(t * 1.3 + phase);
-    glow(g, 0, -28, 15, '#ff5b4aa8');
-    g.globalAlpha = 1;
-    disk(g, 0, -28, 2.6, '#ffd9c9');
+    g.rotate(Math.sin(t * 0.7 + phase) * 0.07);
+    g.scale(1, 0.66);
+    const arc = (r, width, colour, from = 0, to = TAU, dy = 0) => {
+      g.strokeStyle = colour;
+      g.lineWidth = width;
+      g.beginPath();
+      g.arc(0, dy, r, from, to);
+      g.stroke();
+    };
+    arc(13, 9, '#7d2433', 0, TAU, 4);
+    arc(13, 9, '#ea4d40');
+    for (let i = 0; i < 4; i++) {
+      const mid = Math.PI / 4 + (i * Math.PI) / 2;
+      arc(13, 9, '#fff0d6', mid - 0.3, mid + 0.3);
+      // The grab line, loose between the white bands.
+      arc(19.2, 1.1, '#ffe4be', mid + 0.3, mid + Math.PI / 2 - 0.3);
+    }
+    arc(14.6, 1.6, '#ffffff59', Math.PI * 1.08, Math.PI * 1.92);
     g.restore();
   }
   let firstLive;
@@ -470,14 +481,14 @@ function paintHarbour(root, card) {
       );
       hits.push({ x, y: y - 18 * size, r: Math.max(24, 33 * size), item: b });
     }
-    for (const [i, b] of buoys.entries()) {
+    for (const [i, b] of rings.entries()) {
       const x =
           w *
-          (buoys.length === 1 ? 0.5 : 0.14 + (0.72 * i) / (buoys.length - 1)),
+          (rings.length === 1 ? 0.5 : 0.14 + (0.72 * i) / (rings.length - 1)),
         y = h * (i % 2 ? 0.845 : 0.862);
       const size = S * 1.25 * (card.selected === b.id ? 1.15 : 1);
-      buoy(ctx, x, y, size, hash(b.id) * 40, t);
-      hits.push({ x, y: y - 14 * size, r: Math.max(24, 22 * size), item: b });
+      lifeRing(ctx, x, y, size, hash(b.id) * 40, t);
+      hits.push({ x, y, r: Math.max(24, 23 * size), item: b });
     }
     flights = flights.filter((f) => ms - f.start < 2400);
     for (const f of flights) {
@@ -597,7 +608,7 @@ function paintHarbour(root, card) {
     );
     boats = data.current;
     // Beyond this many they would overlap. The list always has them all.
-    buoys = data.failing.slice(0, w < 600 ? 5 : 9);
+    rings = data.failing.slice(0, w < 600 ? 5 : 9);
     card.needsLayout = true;
     stars = data.closed
       .sort((a, b) => a.closed - b.closed)
@@ -619,7 +630,7 @@ function paintHarbour(root, card) {
     }
     if (
       hover &&
-      ![...buoys, ...boats, ...data.closed].some((b) => b.id === hover)
+      ![...rings, ...boats, ...data.closed].some((b) => b.id === hover)
     )
       inspect(null);
     dirty = true;
@@ -691,7 +702,7 @@ function paintHarbour(root, card) {
       !['ArrowRight', 'ArrowLeft'].includes(ev.key)
     )
       return;
-    const items = [...buoys, ...boats, ...stars.map((s) => s.item).reverse()];
+    const items = [...rings, ...boats, ...stars.map((s) => s.item).reverse()];
     const index = items.findIndex((b) => b.id === hover);
     inspect(
       items[

@@ -10,13 +10,13 @@ Open http://localhost:4747. Needs Node 22+ and a working `dibs` CLI. Set `GITHUB
 
 ## Harbour
 
-Open [Harbour locally](http://127.0.0.1:4747/harbour.html). Select a boat for claimed work, a red buoy for a failure or a star for a closure in the last day. The totals open the same tasks as a list on small screens. The lighthouse opens Dibs requests. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
+Open [Harbour locally](http://127.0.0.1:4747/harbour.html). Select a boat for claimed work, a red life ring for a failure or a star for a closure in the last day. The totals open the same tasks as a list on small screens. The lighthouse opens Dibs requests. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
 
 ### Failures
 
-A red buoy is an open task that reports something failing. Select it to see what failed, the error, who has it and a link to the source. The buoy goes when the task closes. The line beside the name counts them and opens the full list.
+A red life ring is an open task that reports something failing. Select it to see what failed, the error, who has it and a link to the source. The ring goes when the task closes. The line beside the name counts them and opens the full list.
 
-Harbour runs no checks. It shows the tasks that ops-sync and the other hub jobs already file for the workflows, pull requests, monitors and hosts [you tell them to watch](../docs/beads-hub.md#where-the-watch-list-lives). Anything outside that list can fail without a buoy. To add your own monitor, have it file a task with an external reference such as `pager:123` and set `HARBOUR_FAILURES=pager`. Separate several with commas.
+Harbour runs no checks. It shows the tasks that ops-sync and the other hub jobs already file for the workflows, pull requests, monitors and hosts [you tell them to watch](../docs/beads-hub.md#where-the-watch-list-lives). Anything outside that list can fail without one showing. To add your own monitor, have it file a task with an external reference such as `pager:123` and set `HARBOUR_FAILURES=pager`. Separate several with commas.
 
 "Nothing failing" appears only when ops-sync finished a complete pass on this host in the last 30 minutes. After that the line says the checks stopped. Without a record, such as on another host, it says only that Dibs is live. `OPS_LAST_RUN` moves the record, and both jobs need the same value.
 
