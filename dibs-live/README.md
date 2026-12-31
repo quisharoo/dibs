@@ -3,16 +3,16 @@
 Watch your Dibs tasks move. Read only, no dependencies, no build step.
 
 ```bash
-node ~/code/dibs-live/server.mjs
+node dibs-live/server.mjs
 ```
 
-Open http://localhost:4747. Needs Node 22+ and a working `dibs` CLI.
+Open http://localhost:4747. Needs Node 22+ and a working `dibs` CLI. Set `GITHUB_OWNER` to the account that owns the repos named in `repo:` labels to show PR state on a task. Without it no PR is read.
 
 ## Harbour
 
 Open [Harbour locally](http://127.0.0.1:4747/harbour.html). Select a boat for claimed work or a star for a closure in the last day. The totals open the same tasks as a list on small screens. The lighthouse opens Dibs requests. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
 
-The private instance runs on hel as the systemd user unit `dibs-harbour.service` from `~/services/dibs-live`. Its loopback listener on port 4747 sits behind Tailscale Serve HTTPS on the same port. The service requires the host and existing owner login pinned in `~/.config/dibs-harbour.env`. Keep those values on the host. The private feed contains current claims, recent closures and a request count. A shared task URL works while its task remains in this feed.
+A private instance runs as the systemd user unit `dibs-harbour.service` from `~/services/dibs-live` on a host in your tailnet. Its loopback listener on port 4747 sits behind Tailscale Serve HTTPS on the same port. The service requires `HARBOUR_HOST` and `HARBOUR_LOGIN`, the Serve hostname and existing owner login, in `~/.config/dibs-harbour.env`. Put `GITHUB_OWNER` there too. Keep those values on the host. The private feed contains current claims, recent closures and a request count. A shared task URL works while its task remains in this feed.
 
 Run `node --test *.test.mjs` before copying changes. Restart the user service for server edits. Check the HTTPS page, the live feed and a linked task from another device on the tailnet. Confirm that requests to the loopback port without an identity return 403. To retire the route, disable only Serve HTTPS port 4747 and stop the user service.
 

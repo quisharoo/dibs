@@ -1,9 +1,8 @@
 // Only the selected task reads its existing notes and PR.
 function crew(who) {
   const [host, agent] = (who || '').split('/');
-  const machine = {pro:'MacBook Pro',air:'MacBook Air',hel:'hel',hp:'Home PC'}[host] || host;
   const name = {codex:'Codex',claude:'Claude',dispatch:'Dispatch'}[agent] || agent;
-  return [name,machine].filter(Boolean).join(' · ') || 'Claimed in Dibs';
+  return [name,host].filter(Boolean).join(' · ') || 'Claimed in Dibs';
 }
 
 function ago(when) {
@@ -95,7 +94,7 @@ export function boatCard(root,world) {
     entries.replaceChildren(...items.map(b=>{
       const row=document.createElement('button'), meta=document.createElement('small');
       row.textContent=b.title;
-      meta.textContent=(b.repo==='onemore'?'INCREMNT':b.repo)+' · '+(done?ago(b.closed):crew(b.who));
+      meta.textContent=b.repo+' · '+(done?ago(b.closed):crew(b.who));
       row.append(meta);
       row.onclick=()=>{log.close();open(b.id)};
       return row;
@@ -184,7 +183,7 @@ export function boatCard(root,world) {
     panel.setAttribute('aria-busy',String(!!request));
     panel.classList.toggle('initial',loading);
     note.classList.toggle('loading',loading);
-    find('.crew').textContent=done?'Closed · '+(bead.repo==='onemore'?'INCREMNT':bead.repo):crew(bead.who);
+    find('.crew').textContent=done?'Closed · '+bead.repo:crew(bead.who);
     find('#boat-title').textContent=bead.title;
     const ask=!done && fresh && bead.asks[0];
     gate.hidden=!(ask && world.ownerPage?.startsWith('https://'));

@@ -33,13 +33,15 @@ export function latestNote(task) {
   return {claimedAt,comments,recent};
 }
 
-function reference(task, comments) {
+// Repo labels carry a name only. Without a configured owner no PR is read.
+function reference(task, comments, owner) {
+  if (!/^[\w-][\w.-]*$/.test(owner || '')) return;
   const meta = task.metadata || {};
   const labels = (task.labels || []).filter(l=>l.startsWith('repo:'));
   if (labels.length!==1) return;
   const name = labels[0].slice(5);
   if (!/^[\w-][\w.-]*$/.test(name)) return;
-  const repo = 'Quisharoo/'+name;
+  const repo = owner+'/'+name;
   if (meta.repo && String(meta.repo).toLowerCase() !== repo.toLowerCase()) return;
   let number = meta.repair_pr ?? meta.verify_pr ?? meta.pr;
   if (number==null) {
@@ -78,7 +80,7 @@ function checkState(pr) {
   return ['Open',null,'normal'];
 }
 
-export async function progress(task, lookup=readPR, asks=[]) {
+export async function progress(task, lookup=readPR, asks=[], owner=process.env.GITHUB_OWNER) {
   const {claimedAt,comments,recent}=latestNote(task);
   const done=task.status==='closed';
   const planLine=/(?:^[ \t]*|(?<=[.!?])[ \t]+)(?:Next|Up next|Next step):[ \t]*([^\r\n]+)/im;
@@ -88,7 +90,7 @@ export async function progress(task, lookup=readPR, asks=[]) {
     at:time(recent.created_at)
   } : null;
   let pr=null, unavailable=false, next=null, eventAt=update?.at || null;
-  const ref=reference(task,comments);
+  const ref=reference(task,comments,owner);
   if (ref) {
     try {
       const info=await lookup(ref.repo,ref.number);

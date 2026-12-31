@@ -275,7 +275,7 @@ function paintHarbour(root,card) {
     hover=b?.id||'';
     caption.classList.toggle('inspect',Boolean(b));
     if(!b)return;
-    find('.detail small').textContent=(b.lane==='done'?'Closed':'Claimed')+' · '+(b.repo==='onemore'?'INCREMNT':b.repo);
+    find('.detail small').textContent=(b.lane==='done'?'Closed':'Claimed')+' · '+b.repo;
     find('.detail strong').textContent=b.title;
   }
   function pick(event) {
