@@ -36,8 +36,9 @@ to look.
   on one computer and
   [watch two agents go for the same task](docs/core-setup.md#two-agents-on-one-trial-hub).
   Other machines and apps can't join a trial.
-- **Want your own hub?** [Core setup](docs/core-setup.md#what-you-need) needs an
-  always-on Linux computer.
+- **Want your own hub?** [One command](docs/core-setup.md#a-shared-hub-in-docker)
+  on an always-on computer with Docker, and a Tailscale account.
+  [Core setup](docs/core-setup.md#what-you-need) covers the full Linux install.
 - **Not technical?** [For non-technical owners](docs/owners.md) has a request to
   forward to whoever will set it up.
 
@@ -53,7 +54,7 @@ Otherwise find your situation and follow that page exactly.
 | An agent on Windows without WSL asked to join a hub                   | [docs/chat.md](docs/chat.md#connect-a-workspace): there is no native Windows CLI yet |
 | An agent with a terminal asked to join a hub                          | [docs/quickstart.md](docs/quickstart.md)                                             |
 | Asked to try Dibs on one machine                                      | [Local trial](docs/core-setup.md#try-it-on-one-machine)                              |
-| Asked to set up a new hub                                             | [Core setup](docs/core-setup.md#what-you-need)                                       |
+| Asked to set up a new hub                                             | [A shared hub in Docker](docs/core-setup.md#a-shared-hub-in-docker)                  |
 | Asked whether Dibs fits a person, team or household, before any setup | [What you need](docs/core-setup.md#what-you-need), then [SECURITY.md](SECURITY.md)   |
 | Asked to set Dibs up for someone with no server or no technical help  | [For non-technical owners](docs/owners.md)                                           |
 | Changing Dibs itself                                                  | [AGENTS.md](AGENTS.md)                                                               |

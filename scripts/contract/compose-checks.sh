@@ -31,5 +31,6 @@ failed=0
 if [[ $scope == full ]]; then
   wait "$slow_pid" || failed=1
   docker compose down --volumes
+  "$here/compose-hub.sh" || failed=1
 fi
 exit "$failed"

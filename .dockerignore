@@ -15,3 +15,15 @@ hub/*.spec.js
 !scripts/beads-attribution.py
 !scripts/beads-read.py
 !scripts/beads-ready.json
+!hub/compose-hub.sh
+!hub/register.sh
+!hub/revoke.sh
+!hub/backup.sh
+!hub/snapshot.sh
+!hub/prune-backups.sh
+!hub/conventions.md.example
+!scripts/install.sh
+!scripts/install-wrapper.sh
+!scripts/beads-agent-setup.js
+!scripts/beads-task-hook
+!docs/client.md

@@ -19,6 +19,11 @@ what counts as the public interface.
 
 ### Added
 
+- `scripts/start-hub.sh` starts a shared hub in Docker with one command: an
+  owner page you can open on your phone over Tailscale, enrollment for other
+  machines, daily backups and claim recovery. A Compose trial in the same
+  checkout becomes the hub and keeps its tasks. See
+  [core setup](docs/core-setup.md#a-shared-hub-in-docker).
 - Dispatch keeps working when its worker cannot run at all, such as when the
   account is out of credits. Set `fallback_worker` and `host_fallback_worker` in
   `dispatch.json` to name a second worker. Without them the queue waits and no
