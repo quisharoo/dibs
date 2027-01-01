@@ -21,9 +21,10 @@ class ComposeScope(unittest.TestCase):
             git("config", "commit.gpgsign", "false")
             git("commit", "-qm", "base", "--allow-empty")
             for name, expected in [
-                    ("README.md", "unrelated"), ("docs/client.md", "unrelated"),
+                    ("README.md", "unrelated"), ("docs/owners.md", "unrelated"),
                     ("docs/ops/a.md", "unrelated"), ("ops/sync.py", "unrelated"),
-                    ("unknown", "quickstart"), ("hub/enroll.js", "quickstart"),
+                    ("unknown", "quickstart"), ("docs/client.md", "quickstart"),
+                    ("hub/enroll.js", "quickstart"),
                     ("Dockerfile", "full"), ("compose.yaml", "full"),
                     ("scripts/contract/compose-quickstart.sh", "full")]:
                 path = Path(tmp, name)

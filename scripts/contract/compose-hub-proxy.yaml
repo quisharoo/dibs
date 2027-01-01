@@ -1,0 +1,11 @@
+# CI override: Caddy with its own certificate authority stands in for Tailscale,
+# which needs someone's account. Same place in the network, same two ports.
+services:
+  door:
+    image: caddy:2.10.2-alpine
+    environment: !reset {}
+    volumes: !override
+      - ./scripts/contract/compose-hub.Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - '127.0.0.1:443:443'
+      - '127.0.0.1:10000:10000'

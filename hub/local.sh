@@ -158,6 +158,14 @@ init_workspace() (
       --non-interactive --skip-hooks --skip-agents --prefix "$name" --database "beads_$name"
 ) </dev/null
 
+# hub/compose-hub.sh replaces this with the full gateway.
+start_gateway() {
+  step 'starting the gateway'
+  node --disable-warning=ExperimentalWarning "$hub/local-gateway.js" "$work/config" "$project" "$gateway_port" \
+    "http://127.0.0.1:$core_port" > "$work/gateway.log" 2>&1 &
+  wait_port gateway "$gateway_port" "$work/gateway.log"
+}
+
 start_local() {
   printf 'Local hub: starting in %s. The first start can take a few minutes on a slow or\n' "$work"
   printf "emulated machine. Wait for the client command before continuing.\n"
@@ -200,14 +208,22 @@ start_local() {
     --auth-token-file "$work/config/core-tokens") > "$work/core.log" 2>&1 &
   wait_port core "$core_port" "$work/core.log"
 
-  step 'starting the gateway'
-  node --disable-warning=ExperimentalWarning "$hub/local-gateway.js" "$work/config" "$project" "$gateway_port" \
-    "http://127.0.0.1:$core_port" > "$work/gateway.log" 2>&1 &
-  wait_port gateway "$gateway_port" "$work/gateway.log"
+  start_gateway
 
   step 'checking an authenticated ready query'
   DIBS_LOCAL_PROBE=1 quiet "$work/client/bdh" ready --limit 1
   set_status ready
+}
+
+# Return once any service has exited.
+watch_local() {
+  local pid
+  # Poll rather than wait -n, which macOS's Bash 3.2 lacks.
+  while true; do
+    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || break 2; done
+    sleep 0.5
+  done
+  echo "Local hub: a service exited. Logs: $work/*.log" >&2
 }
 
 prepare_local() {
@@ -243,16 +259,15 @@ prepare_local() {
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   [[ $# == 4 ]] || { echo 'Usage: bash hub/local.sh STATE CORE_BD CLIENT_BD DOLT' >&2; exit 2; }
   prepare_local "$@"
+  if [[ -f $work/config/enroll.json ]]; then
+    echo 'This trial is now a shared hub. Start it with scripts/start-hub.sh.' >&2
+    exit 1
+  fi
   name=hub
   trap stop_local EXIT
   trap 'exit 1' INT TERM
   start_local
   printf 'Local hub ready. In another terminal run: %q ready\n' "$work/client/dibs"
-  # Poll rather than wait -n, which macOS's Bash 3.2 lacks.
-  while true; do
-    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || break 2; done
-    sleep 0.5
-  done
-  echo "Local hub: a service exited. Logs: $work/*.log" >&2
+  watch_local
   exit 1
 fi

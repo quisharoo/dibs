@@ -26,8 +26,9 @@ Know its limits before you start:
 - **One client.** The trial has no owner page and no invites, so no other
   machine can join. Agents on the same machine can still compete for tasks; see
   [two agents on one trial hub](#two-agents-on-one-trial-hub).
-- **Disposable data.** Tasks stay in the trial. A shared hub cannot import them;
-  see [trial data](#trial-data). You can
+- **Disposable data.** A Compose trial keeps its tasks when it becomes
+  [a shared hub in Docker](#a-shared-hub-in-docker). Otherwise tasks stay in the
+  trial; see [trial data](#trial-data). You can
   [import open GitHub issues](client.md#import-open-github-issues) directly into
   a shared hub.
 
@@ -102,6 +103,43 @@ The Compose project's named `state` volume holds the database, workspace,
 credentials and service logs under `/data/state`. Keep it private and retain the
 whole volume. Use `docker compose down` to finish. Adding `--volumes` deletes
 the tasks and credentials.
+
+## A shared hub in Docker
+
+The quickest way to a hub that other machines and your phone can use. You need
+an always-on computer with Docker and Compose v2, and a
+[Tailscale](https://tailscale.com) account with the app on your phone. From the
+checkout root:
+
+```bash
+bash scripts/start-hub.sh
+```
+
+It prints a link to add the hub to your Tailscale network, then builds and
+starts it, and ends with your owner page and how to sign in. If it asks for
+MagicDNS or HTTPS certificates, turn them on and run it again. An agent can run
+it, but show the owner key in your own terminal.
+
+Then, on the owner page, choose **Manage → Copy invite for an agent** and give
+it to an agent on another machine. That machine must be on your Tailscale
+network too.
+
+- **Coming from the Compose trial?** Run it in the same checkout. The trial
+  becomes the hub and keeps its tasks. You can't go back to the trial after.
+- **Update** with `git pull`, then the same command. Copy a backup off the
+  machine first: an update that changes the database can't be undone.
+- **Backups** run daily and the last seven are kept, but inside the same Docker
+  volume. Copy them elsewhere with
+  `docker compose -f compose.hub.yaml cp hub:/data/state/home/.local/share/beads-hub/backups ./dibs-backups`.
+- **Tailscale sign-in expires**, after 180 days by default. Choose **Disable key
+  expiry** for `dibs` in Tailscale's machine list, or the hub drops off your
+  network.
+- **Stop** with `docker compose -f compose.hub.yaml down`. Adding `--volumes`
+  deletes every task, backup and key.
+
+It leaves out what needs the [full Linux install](#steps): chat apps such as
+ChatGPT, which can't reach a private network, extra spaces, auto-deploy, webhook
+wake-ups and ops-sync.
 
 ## Local trial without Docker
 
@@ -264,11 +302,13 @@ its own. The claim rules are the same.
 
 ## Trial data
 
-Trial tasks stay in the trial. No supported route moves them into a shared hub:
-the hub client can export but not import, and a shared hub starts empty. Treat
-trial data as disposable. To keep a record, `dibs export -o trial.jsonl` writes
-the tasks to a file; recreate the ones you still need on the shared hub. Trial
-credentials never move: each machine enrolls with the shared hub afresh.
+A Compose trial can [become a shared hub](#a-shared-hub-in-docker) in place.
+Otherwise trial tasks stay in the trial. No supported route moves them into
+another hub: the hub client can export but not import, and a shared hub starts
+empty. Treat trial data as disposable. To keep a record,
+`dibs export -o trial.jsonl` writes the tasks to a file; recreate the ones you
+still need on the shared hub. Trial credentials never move: each machine enrolls
+with the shared hub afresh.
 
 ## What you need
 

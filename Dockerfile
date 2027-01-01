@@ -29,6 +29,13 @@ COPY hub/package.json hub/package-lock.json hub/
 RUN npm ci --prefix hub --omit=dev --ignore-scripts
 COPY hub/*.js hub/local.sh hub/dolt-root.sh hub/work-prefix hub/
 COPY scripts/beads-attribution.py scripts/beads-read.py scripts/beads-ready.json scripts/
+# Only the shared hub (compose.hub.yaml) uses these: the client installer and
+# guide it serves, and its enrollment and backup scripts.
+COPY hub/compose-hub.sh hub/register.sh hub/revoke.sh hub/backup.sh hub/snapshot.sh \
+    hub/prune-backups.sh hub/conventions.md.example hub/
+COPY scripts/install.sh scripts/install-binary.sh scripts/install-wrapper.sh \
+    scripts/beads-agent-setup.js scripts/beads-task-hook scripts/
+COPY docs/client.md docs/
 
 # Docker seeds the named volume with this private directory on first use.
 RUN install -d -o node -g node -m 700 /data/state \

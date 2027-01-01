@@ -1,0 +1,52 @@
+# A shared hub in Docker. Start it with scripts/start-hub.sh, which signs in to
+# Tailscale and fills in DIBS_HOST. It uses the trial's project and volume
+# (compose.yaml), so a trial becomes the hub and keeps its tasks.
+services:
+  # The only way in. Nothing is published on the host.
+  door:
+    image: tailscale/tailscale:v1.106.6
+    hostname: dibs
+    environment:
+      TS_HOSTNAME: dibs
+      TS_AUTH_ONCE: 'true'
+      # Time to sign in on a phone. By default the container gives up, and its
+      # sign-in link with it, after 60 seconds.
+      TS_BOOT_TIMEOUT: 15m
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - tailscale:/var/lib/tailscale
+      # A directory, because Tailscale watches it for changes.
+      - ./hub/door:/config:ro
+    restart: unless-stopped
+
+  hub:
+    build: .
+    init: true
+    # The hub listens on loopback only, and shares it with the door.
+    network_mode: service:door
+    depends_on:
+      - door
+    command:
+      - bash
+      - hub/compose-hub.sh
+      - /data/state
+      - /opt/dibs/core/bd
+      - /opt/dibs/bd
+      - /opt/dibs/dolt
+    environment:
+      DIBS_HOST: ${DIBS_HOST:-}
+      DIBS_START_TIMEOUT: '240'
+    volumes:
+      - state:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'dibs ready --limit 1 >/dev/null']
+      interval: 5s
+      timeout: 10s
+      start_period: 300s
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  state:
+  tailscale:
