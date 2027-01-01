@@ -1022,6 +1022,24 @@ def generated_hook(repo, pr):
         return False
 
 
+def only_by(repo, pr, author):
+    """Whether GitHub vouches that every commit on this PR is the exempt author's.
+
+    The commit's author is whatever its pusher typed, so it counts only on a commit
+    GitHub made and signed itself (committer web-flow): that is how Dependabot's are
+    made. A merge can carry anything, so it never counts. Missing evidence is a no."""
+    login = author.removeprefix("app/") + ("[bot]" if author.startswith("app/") else "")
+    commits = command("gh", "api", f"repos/{repo}/pulls/{pr['number']}/commits?per_page=100")
+    # One short page that ends at the head is the whole list.
+    if not isinstance(commits, list) or not 0 < len(commits) < 100 or commits[-1].get("sha") != pr["headRefOid"]:
+        return False
+    return all((commit.get("author") or {}).get("login") == login
+               and (commit.get("committer") or {}).get("login") == "web-flow"
+               and ((commit.get("commit") or {}).get("verification") or {}).get("verified") is True
+               and len(commit.get("parents") or []) == 1
+               for commit in commits)
+
+
 def review_status(repo, apply):
     """Post Codex's verdict on every open PR's head as the required status
     REVIEW_CHECK, so GitHub enforces it on every merge path (one owner)."""
@@ -1033,7 +1051,7 @@ def review_status(repo, apply):
     for pr in prs:
         sha, author = pr["headRefOid"], (pr.get("author") or {}).get("login", "")
         base = pr.get("baseRefOid") or pr.get("baseRefName") or "main"
-        if author in REVIEW_EXEMPT:
+        if author in REVIEW_EXEMPT and only_by(repo, pr, author):
             verdict = ("success", f"{author}: Codex does not review this author")
         else:
             generated = generated_hook(repo, pr)
@@ -1063,6 +1081,9 @@ def review_status(repo, apply):
             pending = stale or (blockers and blockers[0].startswith("Codex review has not finished"))
             verdict = (("pending" if pending else "failure") if blockers else "success",
                        f"#{pr['number']}: {blockers[0]}" if blockers else clear)
+            # Codex skips an exempt author's PR when it opens, so ask once someone else commits to it.
+            if pending and apply and author in REVIEW_EXEMPT and settled(repo, pr, required_checks(repo)):
+                request_review(repo, pr["number"], sha)
         verdicts.setdefault(sha, []).append((pr["number"], verdict))
     rank = {"failure": 0, "pending": 1, "success": 2}
     for sha, items in verdicts.items():
