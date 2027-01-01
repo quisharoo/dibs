@@ -574,7 +574,11 @@ def stuck_evidence(repo, pr, failed, required=()):
             fields[f"{name} log {n}"] = line
     if REVIEW_CHECK in failed:
         try:
-            findings = open_findings(repo, pr["number"]) or []
+            findings = open_findings(repo, pr["number"])
+            if findings == []:
+                fields["Codex review"] = ("No open findings. Check the provider response and credits, then "
+                                           "request a review of this head if none is running. No push needed.")
+            findings = findings or []
         except (RuntimeError, KeyError, TypeError, ValueError):
             findings = []
         for n, finding in enumerate(findings, 1):
@@ -893,7 +897,15 @@ def review_blockers(repo, number, head, base="main", apply=False):
                 return [STALE_REVIEW], None
             # Codex edits its state, then replies why. An older reply explains an older failure.
             limited = limit_at and state_at and timestamp(limit_at) >= timestamp(state_at) - timedelta(minutes=5)
-            return [LIMITED_REVIEW if limited else "Codex could not complete the review"], None
+            if limited:
+                findings = thread_blockers(repo, number, current=head)
+                if findings:
+                    return findings, None
+                waiting = unanswered_request((c for page in comments for c in page), head, timestamp(limit_at))
+                if waiting and datetime.now(timezone.utc) - waiting >= REVIEW_RETRY:
+                    return ["No Codex response. Check credits and request a review of this head."], None
+                return [LIMITED_REVIEW], None
+            return ["Codex could not complete the review"], None
         return ["Codex review has not finished. Auto-merge waits for review."], None
     if reviewed == head:
         return thread_blockers(repo, number), None
@@ -906,7 +918,7 @@ def review_blockers(repo, number, head, base="main", apply=False):
     return [STALE_REVIEW], None
 
 
-def thread_blockers(repo, number, settled=None, apply=False):
+def thread_blockers(repo, number, settled=None, apply=False, *, current=None):
     """Existing Codex findings block even when a new review is optional. When
     Codex reviewed `settled` (the head's diff) and raised nothing, a thread it
     opened on an earlier commit is one it did not raise again: ops-sync resolves
@@ -914,6 +926,9 @@ def thread_blockers(repo, number, settled=None, apply=False):
     findings = open_findings(repo, number)
     if findings is None:
         return ["over 100 review threads; ops-sync cannot see them all, so a person lands this PR"]
+    if current:
+        # A re-review can clear earlier threads, but cannot repair this head.
+        findings = [f for f in findings if ((f.get("originalCommit") or {}).get("oid") or current) == current]
     if settled:
         earlier = [f for f in findings if f.get("thread") and ((f.get("originalCommit") or {}).get("oid") or settled) != settled]
         for finding in earlier:
@@ -936,6 +951,7 @@ LIMITED_REVIEW = "Codex is out of review credits. ops-sync asks again until it c
 # Marks ops-sync's own review request, so each head is asked about once, or again
 # after these waits while Codex is out of credits.
 REVIEW_REQUEST = "<!-- ops-sync:review-request {sha} -->"
+LIMIT_RETRY_MARKER = "<!-- ops-sync:review-limit-retry -->"
 REVIEW_RETRY, REVIEW_RETRY_MAX = timedelta(hours=3), timedelta(hours=24)
 
 
@@ -960,6 +976,19 @@ def settled(repo, pr, required):
     return bool(seen) and datetime.now(timezone.utc) - min(seen) >= REVIEW_QUIET
 
 
+def unanswered_request(comments, head, refused):
+    """An owner may also request review by hand while sync is waiting for credits."""
+    marker = REVIEW_REQUEST.format(sha=head)
+    latest = refused
+    for comment in comments:
+        body = comment.get("body") or ""
+        author = (comment.get("user") or {}).get("login") or ""
+        manual = author.casefold() == AUTO_MERGE_AUTHOR.casefold() and body.strip().casefold() == "@codex review"
+        if manual or marker in body:
+            latest = max(latest, timestamp(comment["created_at"]))
+    return latest if latest > refused else None
+
+
 def request_review(repo, number, head, *, limited=False):
     """Ask Codex to review `head`, once: it reviews by itself only when a PR opens.
     While it is out of credits, ask again 3, 6, 12 and then every 24 hours after
@@ -968,13 +997,17 @@ def request_review(repo, number, head, *, limited=False):
     pages = command("gh", "api", "--paginate", "--slurp",
                     f"repos/{repo}/issues/{number}/comments?per_page=100")
     comments = [comment for page in pages for comment in page]
-    asked = sum(marker in (comment.get("body") or "") for comment in comments)
+    requests = [comment["body"] for comment in comments if marker in (comment.get("body") or "")]
     if limited:
-        last = max(timestamp(comment["created_at"]) for comment in comments
-                   if marker in (comment.get("body") or "") or limit_reply(comment))
-        if datetime.now(timezone.utc) - last < min(REVIEW_RETRY * 2 ** min(asked, 3), REVIEW_RETRY_MAX):
+        last = max((timestamp(c["created_at"]) for c in comments if limit_reply(c)), default=None)
+        if not last or unanswered_request(comments, head, last):
             return
-    elif asked:
+        # The first request after a push is not a retry (onemore#3949).
+        retries = sum(LIMIT_RETRY_MARKER in body for body in requests)
+        if datetime.now(timezone.utc) - last < min(REVIEW_RETRY * 2 ** min(retries, 3), REVIEW_RETRY_MAX):
+            return
+        marker += "\n" + LIMIT_RETRY_MARKER
+    elif requests:
         return
     print(f"{repo}#{number}: asking Codex to review {head[:9]}")
     command("gh", "api", "-X", "POST", f"repos/{repo}/issues/{number}/comments",
@@ -1124,7 +1157,7 @@ def review_status(repo, apply):
             verdict = (("pending" if pending else "failure") if blockers else "success",
                        f"#{pr['number']}: {blockers[0]}" if blockers else clear)
             # Codex skips an exempt author's PR when it opens, so ask once someone else commits to it.
-            if pending and apply and author in REVIEW_EXEMPT and settled(repo, pr, required_checks(repo)):
+            if pending and not limited and apply and author in REVIEW_EXEMPT and settled(repo, pr, required_checks(repo)):
                 request_review(repo, pr["number"], sha)
         verdicts.setdefault(sha, []).append((pr["number"], verdict))
     rank = {"failure": 0, "pending": 1, "success": 2}
