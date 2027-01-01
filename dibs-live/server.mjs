@@ -9,6 +9,7 @@ import { extname, join, normalize } from 'node:path';
 import { careOf, failure, isFailure } from './failures.mjs';
 import { allowed, privateEvent, visible } from './harbour.mjs';
 import { latestNote, progress } from './progress.mjs';
+import { request } from './requests.mjs';
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DIBS = process.env.DIBS_BIN ?? 'dibs';
@@ -53,6 +54,8 @@ let raw = new Map();
 let beads = new Map();
 let link = { ok: false, error: 'connecting', at: null };
 let ownerPage = null;
+let requests = [];
+let gates = { key: '', byId: new Map() };
 let askedOwner = 0;
 let lastFull = 0;
 let lastDelta = 0;
@@ -112,7 +115,11 @@ function normalise(issue, activity) {
     expired,
     failing,
     care: failing
-      ? careOf(issue, { asks, held: lane === 'working' && !expired })
+      ? careOf(issue, {
+          asks,
+          held: lane === 'working' && !expired,
+          blocked: lane === 'blocked'
+        })
       : null
   };
 }
@@ -141,6 +148,25 @@ function findOwnerPage() {
     });
 }
 
+/**
+ * The brief feed leaves out what a request says, so read the gates when one is
+ * added or edited. If that fails the titles still show, and the next poll retries.
+ */
+async function readGates(items) {
+  const key = JSON.stringify(
+    items.map(({ id }) => [id, raw.get(id)?.updated_at])
+  );
+  if (key === gates.key) return;
+  try {
+    const list = items.length
+      ? await json('gate', 'list', '--limit', '100')
+      : [];
+    gates = { key, byId: new Map(list.map((g) => [g.id, g])) };
+  } catch {
+    // Keep the last text. An unchanged key would stop the retry.
+  }
+}
+
 async function poll() {
   const full = Date.now() - lastFull > RESYNC;
   const started = Date.now();
@@ -161,6 +187,13 @@ async function poll() {
       raw.delete(id);
   lastDelta = started;
   if (full) lastFull = started;
+
+  await readGates(act.inbox.items);
+  const asked = act.inbox.items.map((i) =>
+    request(i, gates.byId.get(i.id), raw.get(i.blocks)?.title)
+  );
+  const news = JSON.stringify(asked) !== JSON.stringify(requests);
+  requests = asked;
 
   const activity = {
     claims: new Map(
@@ -194,10 +227,18 @@ async function poll() {
     checks
   };
   if (first) send('snapshot', snapshot());
-  else send('delta', { changed, gone, link });
+  else {
+    send('delta', { changed, gone, link });
+    if (news) send('requests', requests);
+  }
 }
 
-const snapshot = () => ({ beads: [...beads.values()], link, ownerPage });
+const snapshot = () => ({
+  beads: [...beads.values()],
+  link,
+  ownerPage,
+  requests
+});
 const stream = (res, event, data) => {
   const payload = res.harbour ? privateEvent(event, data) : data;
   res.write('event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n');

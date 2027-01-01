@@ -30,17 +30,37 @@ export function isFailure({ status, external_ref: ref }, extra = '') {
 }
 
 /**
- * Who has it. A lapsed claim counts as nobody. Whether dispatch will take a task
- * is decided in ops/dispatch.py with that machine's settings, so this never guesses.
+ * Who has it, or how far it got. A lapsed claim counts as nobody. Whether dispatch
+ * will take a task is decided in ops/dispatch.py with that machine's settings, so
+ * this reads only what dispatch recorded and never guesses what it does next.
  *
- * @param {{labels?:string[]}} issue
- * @param {{asks:unknown[], held:boolean}} state
- * @returns {'you'|'agent'|'waiting'|'nobody'}
+ * @param {{labels?:string[], metadata?:Record<string, unknown>}} issue
+ * @param {{asks:unknown[], held:boolean, blocked?:boolean}} state
+ * @returns {'you'|'agent'|'waiting'|'blocked'|'gaveup'|'parked'|'tried'|'nobody'}
  */
-export function careOf({ labels = [] }, { asks, held }) {
+export function careOf(
+  { labels = [], metadata },
+  { asks, held, blocked = false }
+) {
   if (asks.length) return 'you';
   if (held) return 'agent';
-  return labels.includes('parked') ? 'waiting' : 'nobody';
+  const meta = metadata ?? {};
+  // live_check: the fix merged and only a check on the host is left.
+  if (labels.includes('parked') || meta.live_check) return 'waiting';
+  if (blocked) return 'blocked';
+  const tried =
+    Number(meta.dispatch_attempts) > 0 ||
+    Number(meta.dispatch_cycles) > 0 ||
+    Boolean(meta.host_parked_by);
+  // The skip note outlives the label that caused it, so check both.
+  const skip = String(meta.dispatch_skip ?? '').match(
+    /^specialist (label|source) (\S+)$/
+  );
+  const parked =
+    labels.includes('needs:host') ||
+    (skip && (skip[1] === 'source' || labels.includes(skip[2])));
+  if (parked) return tried ? 'gaveup' : 'parked';
+  return tried ? 'tried' : 'nobody';
 }
 
 const trim = (s, n = 200) => {

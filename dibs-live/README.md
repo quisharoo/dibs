@@ -10,11 +10,13 @@ Open http://localhost:4747. Needs Node 22+ and a working `dibs` CLI. Set `GITHUB
 
 ## Harbour
 
-Open [Harbour locally](http://127.0.0.1:4747/harbour.html). Each boat is claimed work, named by repo and agent, with one sail colour per repo. A lit masthead means the task needs your answer. Select a boat for its details, a red life ring for a failure or a star for a closure in the last day. The totals open the same tasks as a list on small screens. The lighthouse opens Dibs requests. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
+Open [Harbour locally](http://127.0.0.1:4747/harbour.html). It leads with what needs you: every open request, with the time it takes and the first step when recorded. Select one for all its steps and the link that answers it. Requests written as plain text show only their title and that link.
+
+Each boat is claimed work, with one sail colour per repo. A large lit boat, named by its task, needs your answer. The rest stay small; hover over or select one for its details. Select a star for a task closed in the last day. The totals open the same tasks as lists. The lighthouse opens the owner page. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
 
 ### Failures
 
-A red life ring is an open task that reports something failing. Select it to see what failed, the error, who has it and a link to the source. The ring goes when the task closes. The line beside the name counts them and opens the full list.
+One red life ring counts the open tasks that report something failing. It pulses only when one needs you. Select it for the list, which says how far each one got: with an agent, tried, parked, blocked or not started. Each entry opens what failed, the error and a link to the source. It reads what dispatch recorded and never predicts what dispatch does next.
 
 Harbour runs no checks. It shows the tasks that ops-sync and the other hub jobs already file for the workflows, pull requests, monitors and hosts [you tell them to watch](../docs/beads-hub.md#where-the-watch-list-lives). Anything outside that list can fail without one showing. To add your own monitor, have it file a task with an external reference such as `pager:123` and set `HARBOUR_FAILURES=pager`. Separate several with commas.
 
@@ -22,7 +24,7 @@ Harbour runs no checks. It shows the tasks that ops-sync and the other hub jobs 
 
 ### Private instance
 
-A private instance runs as the systemd user unit `dibs-harbour.service` from the current Dibs release on the hub host. Install the unit once; each deploy then updates and restarts it if it is running. Its loopback listener on port 4747 sits behind Tailscale Serve HTTPS on the same port. The service requires `HARBOUR_HOST` and `HARBOUR_LOGIN`, the Serve hostname and existing owner login, in `~/.config/dibs-harbour.env`. Put `GITHUB_OWNER` there too. Keep those values on the host. The private feed contains current claims, open failures, recent closures and a request count. A shared task URL works while its task remains in this feed.
+A private instance runs as the systemd user unit `dibs-harbour.service` from the current Dibs release on the hub host. Install the unit once; each deploy then updates and restarts it if it is running. Its loopback listener on port 4747 sits behind Tailscale Serve HTTPS on the same port. The service requires `HARBOUR_HOST` and `HARBOUR_LOGIN`, the Serve hostname and existing owner login, in `~/.config/dibs-harbour.env`. Put `GITHUB_OWNER` there too. Keep those values on the host. The private feed contains current claims, open failures, recent closures and open requests with their steps and the title of the waiting task. A shared task URL works while its task remains in this feed.
 
 After a change deploys, check the HTTPS page, the live feed and a linked task from another device on the tailnet. Confirm that requests to the loopback port without an identity return 403. To retire the route, disable only Serve HTTPS port 4747, stop the user service and delete `dibs-harbour.env`.
 

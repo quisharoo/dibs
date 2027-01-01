@@ -1,6 +1,7 @@
 // The data core every view shares. Views read `world` and never touch the network.
 //
 //   world.beads           Map of id -> bead (see normalise() in server.mjs)
+//   world.requests        open requests for the owner (see requests.mjs)
 //   world.now()           current time, or the simulated time during a replay
 //   world.on(name, fn)    'reset' everything changed | 'move' {bead, from, to}
 //                         'update' {bead} | 'gone' {id} | 'status'; returns an unsubscribe
@@ -35,6 +36,7 @@ export const world = {
   beads: live,
   link: { ok: false, error: 'connecting', at: null },
   ownerPage: null,
+  requests: [],
   selected: null,
   filter: null,
   get replaying() {
@@ -173,7 +175,11 @@ export function connect({ harbour = false } = {}) {
     es.addEventListener(name, (e) => fn(JSON.parse(e.data)));
   on('snapshot', (s) => {
     live = new Map(s.beads.map((b) => [b.id, b]));
-    Object.assign(world, { link: s.link, ownerPage: s.ownerPage });
+    Object.assign(world, {
+      link: s.link,
+      ownerPage: s.ownerPage,
+      requests: s.requests
+    });
     assignColours();
     if (!replay) {
       world.beads = live;
@@ -204,6 +210,10 @@ export function connect({ harbour = false } = {}) {
   });
   on('owner', (o) => {
     world.ownerPage = o.ownerPage;
+    emit('status');
+  });
+  on('requests', (r) => {
+    world.requests = r;
     emit('status');
   });
   on('reload', () => location.reload());

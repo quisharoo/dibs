@@ -1,16 +1,80 @@
 // Only the selected task reads its existing notes and PR.
+
+// What careOf() in failures.mjs found: on one task, then in a count of them.
 const CARE = {
-  you: () => 'Needs your answer',
-  agent: (who) => crew(who) + ' is on it',
-  waiting: () => 'Worked on, waiting for the result',
-  nobody: () => 'No agent on it yet'
+  you: [() => 'Needs your answer', 'waiting on you'],
+  agent: [(who) => crew(who) + ' is on it', 'with an agent'],
+  waiting: [
+    () => 'Worked on, waiting for the result',
+    'worked on, waiting for the result'
+  ],
+  tried: [() => 'Agent tried, not fixed yet', 'tried, not fixed yet'],
+  gaveup: [() => 'Agent tried, then parked', 'tried, then parked'],
+  parked: [() => 'Parked, no agent on it', 'parked'],
+  blocked: [() => 'Blocked, no agent on it', 'blocked'],
+  nobody: [() => 'No agent on it yet', 'not started']
 };
 export const isLive = (b, now = Date.now()) =>
   b.lane === 'working' && !b.expired && b.lease > now;
 // A failure someone is fixing stays a life ring, so it never shows twice.
 export const isFailing = (b) => !!b.failing && b.lane !== 'done';
 export const needsYou = (b) => b.lane !== 'done' && b.asks.length > 0;
-const care = (b) => (CARE[b.care] ?? CARE.nobody)(b.who);
+const care = (b) => (CARE[b.care] ?? CARE.nobody)[0](b.who);
+
+/** How far all the failures got, such as "2 with an agent · 9 tried, then parked". */
+function tally(failing) {
+  return Object.entries(CARE)
+    .map(([key, [, text]]) => [
+      failing.filter((b) => (b.care in CARE ? b.care : 'nobody') === key)
+        .length,
+      text
+    ])
+    .filter(([n]) => n)
+    .map(([n, text]) => n + ' ' + text)
+    .join(' · ');
+}
+
+/** The first thing to do about a request, in one line. */
+export const nextStep = (r) =>
+  r.options.length
+    ? 'Choose: ' + r.options.map((o) => o.label).join(' or ')
+    : r.steps[0]
+      ? 'Next: ' + r.steps[0]
+      : 'Read it and answer in Dibs.';
+
+// Text from a task, with only its https addresses made into links.
+function linked(text) {
+  return text
+    .split(/(https:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)])/)
+    .map((part, i) => {
+      if (!(i % 2)) return part;
+      const a = document.createElement('a');
+      a.href = a.textContent = part;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      return a;
+    });
+}
+
+// Failures share the one life ring and closures are stars. The rest are boats.
+const isBoat = (b) => b.lane !== 'done' && !isFailing(b);
+export function requestRow(r, open) {
+  const row = document.createElement('button'),
+    step = document.createElement('small');
+  row.type = 'button';
+  row.textContent = r.title;
+  if (r.when) {
+    const when = document.createElement('small');
+    when.className = 'when';
+    when.textContent = r.when;
+    row.append(when);
+  }
+  step.className = 'step';
+  step.textContent = nextStep(r);
+  row.append(step);
+  row.onclick = open;
+  return row;
+}
 
 export function crew(who) {
   const [host, agent] = (who || '').split('/');
@@ -84,7 +148,8 @@ export function boatCard(root, world) {
     detail,
     lastRead = 0,
     fresh = false,
-    message = '';
+    message = '',
+    asked = null;
   const card = {
     get selected() {
       return selected;
@@ -93,12 +158,17 @@ export function boatCard(root, world) {
     layout,
     open,
     close,
-    refresh
+    refresh,
+    showRequest
   };
   find('.leave').onclick = () => close(true);
   find('.closed').onclick = () => showLog('closed');
   find('.claimed').onclick = () => showLog('claimed');
-  find('.clock').onclick = () => showLog('failing');
+  find('.ring').onclick = () => showLog('failing');
+  find('.more').onclick = () => showLog('requests');
+  find('.how').onclick = () =>
+    showRequest(world.beads.get(selected)?.asks[0]?.id);
+  log.addEventListener('close', () => (asked = null));
   log.querySelector('button').onclick = () => log.close();
   log.onclick = (ev) => {
     if (ev.target === log) log.close();
@@ -179,8 +249,120 @@ export function boatCard(root, world) {
     if (log.open && page.isConnected)
       reveal(entries, () => reading.replaceWith(copy), copy);
   }
+  const answerAt = (id) =>
+    world.ownerPage?.startsWith('https://')
+      ? world.ownerPage + '#' + encodeURIComponent(id)
+      : null;
+  function present() {
+    entries.scrollTop = 0;
+    if (!log.open) log.showModal();
+  }
+  function listRequests() {
+    const { requests } = world;
+    asked = { key: JSON.stringify(requests) };
+    find('#log-title').textContent = 'Needs you';
+    entries.replaceChildren(
+      ...requests.map((r) =>
+        requestRow(r, () => {
+          showRequest(r.id, true);
+          entries.querySelector('.back').focus();
+        })
+      )
+    );
+    if (!requests.length) {
+      const none = document.createElement('p');
+      none.className = 'lead';
+      none.textContent = 'Nothing needs you.';
+      entries.append(none);
+    }
+    present();
+  }
+  /** Everything needed to act on one request, and the link that answers it. */
+  function showRequest(id, listed = false) {
+    const r = world.requests.find((x) => x.id === id);
+    if (selected) close(false);
+    asked = { key: JSON.stringify(r), id, listed };
+    find('#log-title').textContent =
+      r?.kind === 'task' ? 'Task for you' : 'Decision for you';
+    const page = document.createElement('article');
+    const add = (tag, content, parent = page) => {
+      const el = document.createElement(tag);
+      el.append(...[content].flat());
+      parent.append(el);
+      return el;
+    };
+    if (listed) {
+      const back = add('button', 'All requests');
+      back.className = 'back';
+      back.onclick = () => {
+        listRequests();
+        (
+          entries.querySelector('button') ?? log.querySelector('button')
+        ).focus();
+      };
+    }
+    entries.replaceChildren(page);
+    if (!r) {
+      add('p', 'This request is answered or withdrawn.');
+      return present();
+    }
+    if (r.when) add('small', linked(r.when)).className = 'when';
+    add('h3', r.title);
+    if (r.why) add('p', linked(r.why));
+    if (r.steps.length) {
+      add('h4', 'Steps');
+      const list = add('ol', []);
+      for (const s of r.steps) add('li', linked(s), list);
+    }
+    if (r.options.length) {
+      add('h4', 'Choices');
+      const list = add('ul', []);
+      for (const o of r.options) {
+        const item = add('li', [], list);
+        add('b', o.label + (o.recommended ? ' (recommended)' : ''), item);
+        if (o.outcome) item.append(' ', ...linked(o.outcome));
+      }
+    }
+    if (r.done) {
+      add('h4', 'Done when');
+      add('p', linked(r.done));
+    }
+    if (!r.kind) add('p', 'The steps are in Dibs.');
+    if (r.work) {
+      add('h4', 'Waiting on this');
+      add('p', r.work);
+    }
+    const href = answerAt(id);
+    if (href) {
+      const a = add(
+        'a',
+        r.kind === 'task' ? 'Mark done in Dibs ↗' : 'Answer in Dibs ↗'
+      );
+      a.className = 'answer';
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    } else add('p', 'Answer it on the Dibs owner page.');
+    present();
+  }
+  /** Follow an answer given elsewhere while the dialog is open. */
+  function followRequests() {
+    if (!asked || !log.open) return;
+    const now = asked.id
+      ? world.requests.find((r) => r.id === asked.id)
+      : world.requests;
+    if (JSON.stringify(now) === asked.key) return;
+    const inside = entries.contains(document.activeElement);
+    if (asked.id) showRequest(asked.id, asked.listed);
+    else listRequests();
+    if (inside)
+      (
+        entries.querySelector('button, a') ?? log.querySelector('button')
+      ).focus();
+  }
   function showLog(kind) {
     if (selected) close(false);
+    if (kind === 'requests') return listRequests();
     const now = Date.now();
     const [title, keep, when, note] = {
       closed: [
@@ -214,8 +396,13 @@ export function boatCard(root, world) {
         return row;
       })
     );
-    entries.scrollTop = 0;
-    log.showModal();
+    if (kind === 'failing') {
+      const lead = document.createElement('p');
+      lead.className = 'lead';
+      lead.textContent = tally(items) + '.';
+      entries.prepend(lead);
+    }
+    present();
   }
 
   function button(id) {
@@ -241,7 +428,7 @@ export function boatCard(root, world) {
   function layout(points, w, h) {
     card.needsLayout = false;
     const ids = new Set(
-      points.filter((p) => p.item.lane !== 'done').map((p) => p.item.id)
+      points.filter((p) => isBoat(p.item)).map((p) => p.item.id)
     );
     for (const [id, b] of buttons)
       if (!ids.has(id)) {
@@ -250,15 +437,11 @@ export function boatCard(root, world) {
       }
     for (const { item, x, y, r } of points) {
       const done = item.lane === 'done';
-      if (!done) {
+      if (isBoat(item)) {
         const b = buttons.get(item.id) || button(item.id);
         b.setAttribute(
           'aria-label',
-          (isFailing(item)
-            ? 'Failing: '
-            : needsYou(item)
-              ? 'Needs you: '
-              : 'Inspect ') + item.title
+          (needsYou(item) ? 'Needs you: ' : 'Inspect ') + item.title
         );
         b.setAttribute('aria-expanded', String(item.id === selected));
         Object.assign(b.style, {
@@ -309,7 +492,9 @@ export function boatCard(root, world) {
   }
   function close(restore = panel.contains(document.activeElement)) {
     if (!selected) return;
-    const b = buttons.get(selected) || find('.closed');
+    const b =
+      buttons.get(selected) ||
+      find(panel.classList.contains('failing') ? '.ring' : '.closed');
     clear();
     selected = null;
     panel.getAnimations({ subtree: true }).forEach((a) => a.cancel());
@@ -318,6 +503,13 @@ export function boatCard(root, world) {
     card.needsLayout = true;
     card.draw();
     if (restore) b?.focus({ preventScroll: true });
+  }
+
+  function offerAnswer(ask) {
+    const href = ask && answerAt(ask.id);
+    gate.hidden = !href;
+    if (href) gate.href = href;
+    find('.how').hidden = !(ask && world.requests.some((r) => r.id === ask.id));
   }
 
   function renderFailure(bead) {
@@ -338,9 +530,7 @@ export function boatCard(root, world) {
     find('.next b').textContent = care(bead);
     const ask = fresh && bead.asks[0];
     find('.next span').textContent = ask?.headline || '';
-    gate.hidden = !(ask && world.ownerPage?.startsWith('https://'));
-    if (!gate.hidden)
-      gate.href = world.ownerPage + '#' + encodeURIComponent(ask.id);
+    offerAnswer(ask);
     source.hidden = !link;
     if (link) {
       source.href = link;
@@ -362,9 +552,7 @@ export function boatCard(root, world) {
     find('.crew').textContent = done ? 'Closed · ' + bead.repo : crew(bead.who);
     find('#boat-title').textContent = bead.title;
     const ask = !done && fresh && bead.asks[0];
-    gate.hidden = !(ask && world.ownerPage?.startsWith('https://'));
-    if (!gate.hidden)
-      gate.href = world.ownerPage + '#' + encodeURIComponent(ask.id);
+    offerAnswer(ask);
     const { pr, update, unavailable, claimedAt } = detail || {};
     pull.hidden = !pr;
     for (const section of ['checks', 'files']) {
@@ -442,6 +630,7 @@ export function boatCard(root, world) {
 
   function refresh(live) {
     fresh = live;
+    followRequests();
     if (!selected) return;
     const b = world.beads.get(selected);
     if (

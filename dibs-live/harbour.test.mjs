@@ -43,7 +43,10 @@ test('a hidden task is removed from the phone and never contributes its content'
     labels: ['private'],
     asks: []
   };
-  const result = privateEvent('snapshot', { beads: [open, closed] });
+  const result = privateEvent('snapshot', {
+    beads: [open, closed],
+    requests: []
+  });
   assert.deepEqual(
     result.beads.map((b) => b.title),
     ['visible']
@@ -52,4 +55,28 @@ test('a hidden task is removed from the phone and never contributes its content'
   const delta = privateEvent('delta', { changed: [open], gone: ['c'] });
   assert.deepEqual(delta.changed, []);
   assert.ok(delta.gone.includes('a'));
+});
+test('a request carries only what the owner needs to act on it', () => {
+  const asked = {
+    id: 'g',
+    title: 'Sign in',
+    kind: 'task',
+    work: 'Set up the app',
+    when: 'Laptop',
+    why: null,
+    steps: ['Open it.'],
+    done: 'You are in.',
+    options: [{ label: 'Yes', outcome: 'Done', recommended: true }]
+  };
+  const raw = {
+    ...asked,
+    description: 'private',
+    created_by: 'private',
+    options: [{ ...asked.options[0], close: 'private' }]
+  };
+  assert.deepEqual(privateEvent('requests', [raw]), [asked]);
+  assert.deepEqual(
+    privateEvent('snapshot', { beads: [], requests: [raw] }).requests,
+    [asked]
+  );
 });

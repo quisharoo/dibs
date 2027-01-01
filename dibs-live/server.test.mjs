@@ -15,6 +15,7 @@ const row = (id, more) => ({ id, title: 'Title ' + id, status: 'open', issue_typ
 const rows = [
   row('abc-red', { external_ref: 'github:o/app:nightly:test', labels: ['repo:app', 'dispatch'] }),
   row('abc-secret'),
+  row('abc-gate', { issue_type: 'gate' }),
   row('abc-fixed', { status: 'closed', closed_at: at(-9), external_ref: 'github:o/app:nightly:lint' })
 ];
 if (verb === 'health') {
@@ -22,7 +23,13 @@ if (verb === 'health') {
   console.log('ok owner_page=https://hub.example.test/admin');
 } else if (verb === 'list') console.log(JSON.stringify(rows));
 else if (verb === 'activity') console.log(JSON.stringify({
-  work: { current: [], expired: [], blocked: [] }, inbox: { count: 0, items: [] } }));
+  work: { current: [], expired: [], blocked: [] }, inbox: { count: 1, items: [
+    { id: 'abc-gate', headline: 'Sign in', blocks: 'abc-secret' }] } }));
+else if (verb === 'gate') {
+  if (!existsSync(process.env.READY)) process.exit(1);
+  console.log(JSON.stringify([row('abc-gate', { description: 'Ad-hoc gate blocking abc-secret\\n\\nReason: ' +
+    JSON.stringify({ kind: 'task', what: 'Sign in', when_where: 'Laptop', steps: ['Open it.'], done_when: 'In.' }) })]));
+}
 else if (verb === 'show') console.log(JSON.stringify([{ ...rows.find((r) => r.id === id),
   description: '[ops-sync 0123456789abcdef failed]\\nhttps://example.test/run\\nIt broke.' }]));
 `;
@@ -34,7 +41,7 @@ const freePort = () =>
     });
   });
 
-test('Harbour gets open failures, their cause and the owner page once Dibs recovers', async (t) => {
+test('Harbour gets open failures and requests, and the rest once Dibs recovers', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'harbour-'));
   const [bin, ready, checks] = ['dibs', 'ready', 'last-run'].map((f) =>
     join(dir, f)
@@ -89,7 +96,10 @@ test('Harbour gets open failures, their cause and the owner page once Dibs recov
       if (value.name === wanted) return value.data;
     }
   };
-  const { beads, link, ownerPage } = await next('snapshot');
+  const { beads, link, ownerPage, requests } = await next('snapshot');
+  // Nobody has claimed the task behind this request, and its text is unread yet.
+  const [asked] = requests;
+  assert.deepEqual([asked.title, asked.when], ['Sign in', null]);
   assert.equal(ownerPage, null);
   assert.ok(Date.now() - link.checks < 60_000);
   assert.deepEqual(
@@ -104,8 +114,16 @@ test('Harbour gets open failures, their cause and the owner page once Dibs recov
   assert.equal((await fetch(base + '/progress/abc-secret')).status, 404);
 
   await writeFile(ready, '');
-  assert.equal(
-    (await next('owner')).ownerPage,
-    'https://hub.example.test/admin'
+  // Either can arrive first.
+  const told = {};
+  while (!told.owner || !told.requests) {
+    const { value } = await events.next();
+    told[value.name] = value.data;
+  }
+  assert.equal(told.owner.ownerPage, 'https://hub.example.test/admin');
+  const [full] = told.requests;
+  assert.deepEqual(
+    [full.id, full.work, full.when, full.steps],
+    ['abc-gate', 'Title abc-secret', 'Laptop', ['Open it.']]
   );
 });

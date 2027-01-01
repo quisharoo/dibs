@@ -22,24 +22,16 @@ export function statusLine(
           : 'Waiting for Dibs',
       tone: 'quiet'
     };
-  const stopped = checks && now - checks > STALE;
-  const when = stopped
-    ? 'checks stopped ' + time(checks)
-    : checks
-      ? 'checked ' + time(checks)
-      : null;
-  if (failing)
-    return {
-      text: failing + ' failing' + (when ? ' · ' + when : ''),
-      tone: 'warning'
-    };
-  if (stopped)
+  if (checks && now - checks > STALE)
     return {
       text: 'Failure checks stopped · ' + time(checks),
       tone: 'warning'
     };
   // No record of a check: say Dibs is live and claim nothing more.
-  return checks
-    ? { text: 'Nothing failing · ' + when, tone: 'quiet' }
-    : { text: 'Dibs live · ' + time(at), tone: 'quiet' };
+  if (!checks) return { text: 'Dibs live · ' + time(at), tone: 'quiet' };
+  // The life ring carries the count, so failures show once.
+  return {
+    text: (failing ? 'Checked ' : 'Nothing failing · checked ') + time(checks),
+    tone: 'quiet'
+  };
 }

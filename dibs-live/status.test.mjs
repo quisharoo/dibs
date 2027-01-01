@@ -23,14 +23,15 @@ test('it says nothing is failing only while the checks are known to run', () => 
   ])
     assert.ok(!line(fresh).includes('Nothing failing'));
 });
-test('a failure shows with or without a record of the checks', () => {
-  assert.equal(
-    line({ failing: 2, checks: minutes(4) }),
-    '2 failing · checked 11:56'
-  );
+test('with failures it gives only the check time, or warns that checks stopped', () => {
+  assert.equal(line({ failing: 2, checks: minutes(4) }), 'Checked 11:56');
   assert.equal(
     line({ failing: 2, checks: minutes(90) }),
-    '2 failing · checks stopped 10:30'
+    'Failure checks stopped · 10:30'
   );
-  assert.equal(line({ failing: 1, checks: null }), '1 failing');
+  assert.equal(line({ failing: 1, checks: null }), 'Dibs live · 12:00');
+  const tone = (checks) =>
+    statusLine({ fresh: true, at: now, failing: 2, checks }, time, now).tone;
+  assert.equal(tone(minutes(4)), 'quiet');
+  assert.equal(tone(minutes(90)), 'warning');
 });
