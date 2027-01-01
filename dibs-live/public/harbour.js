@@ -1,4 +1,11 @@
-import { boatCard, crew, isFailing, isLive, needsYou } from './boat.js';
+import {
+  boatCard,
+  crew,
+  isFailing,
+  isLive,
+  needsYou,
+  requestRow
+} from './boat.js';
 import { placeFleet } from './fleet.js';
 import { statusLine } from './status.js';
 import { connect, world } from './world.js';
@@ -21,7 +28,8 @@ function paintHarbour(root, card) {
     canvas = find('canvas'),
     ctx = canvas.getContext('2d');
   const clock = find('.clock'),
-    lamp = find('.lamp span'),
+    needs = find('.needs'),
+    ring = find('.ring'),
     caption = find('.caption');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const layer = document.createElement('canvas'),
@@ -36,7 +44,9 @@ function paintHarbour(root, card) {
   let requests = false,
     fresh = false,
     boats = [],
-    rings = [],
+    failing = [],
+    asks = [],
+    buoy = { x: 0, y: 0, size: 1 },
     stars = [],
     hits = [],
     hover = '',
@@ -344,14 +354,15 @@ function paintHarbour(root, card) {
     glow(g, 38, b - 7, 14, '#ffb45788');
     g.restore();
   }
-  function reflect(g, x, y, a, b, colour, t) {
+  function reflect(g, x, y, a, b, colour, t, strength = 1) {
     for (let j = 1; j <= 24; j++) {
       const p = j / 24,
         px = x + Math.sin(j * 23.4 + t * 0.6) * p * a * 0.5;
       const L =
         a * (0.18 + 0.59 * p) * (0.6 + 0.4 * Math.sin(j * 4 + t * 0.97));
       const py = y + p * b + Math.sin(j + t * 0.6) * S;
-      g.globalAlpha = (1 - p) * (0.39 + 0.19 * Math.sin(t * 0.6 + j * 5.2));
+      g.globalAlpha =
+        strength * (1 - p) * (0.39 + 0.19 * Math.sin(t * 0.6 + j * 5.2));
       line(g, colour, S * (0.8 + p), px - L, py, px + L, py);
     }
     g.globalAlpha = 1;
@@ -361,8 +372,10 @@ function paintHarbour(root, card) {
       b = Math.cos(t * 0.55 + phase);
     x += size * b * 3;
     y += a * size * 1.25;
-    reflect(g, x, y + 3 * size, 19 * size, 36 * size, col, t + phase);
+    const strength = asking ? 1 : 0.55;
+    reflect(g, x, y + 3 * size, 19 * size, 36 * size, col, t + phase, strength);
     g.save();
+    g.globalAlpha = strength;
     g.translate(x, y);
     g.scale(size, size);
     g.rotate(b * 0.03);
@@ -375,47 +388,52 @@ function paintHarbour(root, card) {
     path(g, '#12203a', -26, -7, 26, -9, 17, 0, -16, 0);
     line(g, '#f8cb9d', 1.4, -26, -7, 26, -9);
     line(g, '#96c2ce', 1, -27, 1, 21, 1);
-    glow(g, -2, -9, 10, '#ffaa44a6');
-    disk(g, -2, -9, 1.65, '#fff1b1');
     if (asking) {
+      glow(g, -2, -9, 10, '#ffaa44a6');
+      disk(g, -2, -9, 1.65, '#fff1b1');
       // The lighthouse's own light, at the masthead.
       glow(g, 0, -56, 22, '#ffc45fd9');
       disk(g, 0, -56, 3.4, '#fff3c4');
     }
     g.restore();
   }
-  // The repo and agent, or as much of that as fits before the next boat.
-  function label(g, { b, x, y, gap, asking }) {
+  // The task that needs you, cut to the room before the next boat.
+  function label(g, { b, x, y, gap }) {
+    const room = Math.min(gap - 12, w * 0.8, 340);
+    const fit = (text) => {
+      if (g.measureText(text).width <= room) return text;
+      let cut = text;
+      while (cut && g.measureText(cut + '…').width > room)
+        cut = cut.slice(0, -1);
+      return cut.length > 5 ? cut.trimEnd() + '…' : '';
+    };
     g.save();
-    g.font = `${asking ? 600 : 500} ${w < 600 ? 11 : 13}px ${LABEL_FONT}`;
     g.textAlign = 'center';
     g.textBaseline = 'top';
-    const agent = crew(b.who).split(' · ')[0];
-    const text = (
-      asking
-        ? ['Needs you · ' + b.repo, 'Needs you', 'You']
-        : [b.repo + ' · ' + agent, b.repo]
-    ).find((s) => g.measureText(s).width <= gap - 6);
-    if (text) {
-      g.shadowColor = '#06182f';
-      g.shadowBlur = 5 * D;
-      g.fillStyle = asking ? '#ffd28a' : '#dce8f5';
-      g.fillText(text, x, y + 6);
-    }
+    g.shadowColor = '#06182f';
+    g.shadowBlur = 5 * D;
+    g.font = `600 ${w < 600 ? 13 : 15}px ${LABEL_FONT}`;
+    g.fillStyle = '#fff4db';
+    g.fillText(fit(b.title), x, y + 5);
+    g.font = `600 ${w < 600 ? 11 : 12}px ${LABEL_FONT}`;
+    g.fillStyle = '#ffd28a';
+    g.fillText(fit('Needs you'), x, y + 23);
     g.restore();
   }
   // A life ring lying on the water, seen from the shore.
-  function lifeRing(g, x, y, size, phase, t) {
-    y += Math.sin(t * 0.8 + phase) * size;
-    reflect(g, x, y + 9 * size, 13 * size, 20 * size, '#ff6b5a', t + phase);
-    // A slow pulse, never a flash.
-    g.globalAlpha = 0.6 + 0.4 * Math.sin(t * 1.3 + phase);
-    glow(g, x, y, 30 * size, '#ff5b4a7a');
-    g.globalAlpha = 1;
+  function lifeRing(g, x, y, size, t, pulse) {
+    y += Math.sin(t * 0.8) * size;
+    reflect(g, x, y + 9 * size, 13 * size, 20 * size, '#ff6b5a', t);
+    if (pulse) {
+      // A slow pulse, never a flash, and only while one needs you.
+      g.globalAlpha = 0.6 + 0.4 * Math.sin(t * 1.3);
+      glow(g, x, y, 30 * size, '#ff5b4a7a');
+      g.globalAlpha = 1;
+    }
     g.save();
     g.translate(x, y);
     g.scale(size, size);
-    g.rotate(Math.sin(t * 0.7 + phase) * 0.07);
+    g.rotate(Math.sin(t * 0.7) * 0.07);
     g.scale(1, 0.66);
     const arc = (r, width, colour, from = 0, to = TAU, dy = 0) => {
       g.strokeStyle = colour;
@@ -489,11 +507,20 @@ function paintHarbour(root, card) {
       disk(ctx, tx, ty - 3 * S, 3 * S, '#fff8cd');
       reflect(ctx, tx, Y + 28 * S, 23 * S, 51 * S, '#f7b564', t);
     }
-    const spots = placeFleet(boats.length, { w, h, horizon: Y, scale: S });
+    const asking = boats.filter(needsYou),
+      others = boats.filter((b) => !needsYou(b));
+    const spots = placeFleet(asking.length, others.length, {
+      w,
+      h,
+      horizon: Y,
+      scale: S
+    });
     const labels = [];
-    for (const [i, b] of boats.entries()) {
-      const { x, y, size, gap } = spots[i];
-      const asking = needsYou(b);
+    for (const [b, { x, y, size, gap }] of [
+      ...others.map((b, i) => [b, spots.others[i]]),
+      ...asking.map((b, i) => [b, spots.asking[i]])
+    ]) {
+      const lit = needsYou(b);
       const sail = SAILS[world.repos().indexOf(b.repo)] ?? '#cfd6de';
       boat(
         ctx,
@@ -503,22 +530,20 @@ function paintHarbour(root, card) {
         hash(b.id) * 40,
         t,
         sail,
-        asking
+        lit
       );
-      labels.push({ b, x, y, gap, asking });
+      if (lit) labels.push({ b, x, y, gap });
       const r = Math.min(Math.max(24, 33 * size), Math.max(20, gap / 2));
       hits.push({ x, y: y - 18 * size, r, item: b });
     }
     // After every boat, so no reflection runs through a name.
     for (const l of labels) label(ctx, l);
-    for (const [i, b] of rings.entries()) {
-      const x =
-          w *
-          (rings.length === 1 ? 0.5 : 0.14 + (0.72 * i) / (rings.length - 1)),
-        y = h * (i % 2 ? 0.845 : 0.862);
-      const size = S * 1.25 * (card.selected === b.id ? 1.15 : 1);
-      lifeRing(ctx, x, y, size, hash(b.id) * 40, t);
-      hits.push({ x, y, r: Math.max(24, 23 * size), item: b });
+    if (failing.length) {
+      const { x, y, size } = buoy;
+      lifeRing(ctx, x, y, size, t, failing.some(needsYou));
+      // The card of a listed failure points at the ring.
+      const item = failing.find((b) => b.id === card.selected);
+      if (item) hits.push({ x, y, r: 24, item });
     }
     flights = flights.filter((f) => ms - f.start < 2400);
     for (const f of flights) {
@@ -559,6 +584,19 @@ function paintHarbour(root, card) {
       top: ty - 20 * S + 'px',
       height: 146 * S + 'px'
     });
+    // One quiet ring above the totals, or beside them on a short screen.
+    const pad = Math.max(w * 0.042, 12);
+    const short = h < 560;
+    buoy = {
+      x: short ? w * 0.55 : pad + 17,
+      y: short ? h - 34 : h * 0.885,
+      size: 0.72
+    };
+    Object.assign(ring.style, {
+      left: buoy.x - 22 + 'px',
+      top: buoy.y + 'px'
+    });
+    showAsks();
     card.needsLayout = true;
     for (const c of [canvas, layer]) {
       c.width = Math.ceil(w * D);
@@ -569,7 +607,36 @@ function paintHarbour(root, card) {
     dirty = true;
     frame(performance.now());
   }
+  // The first few requests. The list behind the button always has them all.
+  function showAsks() {
+    const room = h < 560 ? 1 : w < 600 || h < 800 ? 2 : 3;
+    const focus = [...needs.querySelectorAll('button')].indexOf(
+      document.activeElement
+    );
+    needs.hidden = !asks.length && !fresh;
+    needs.classList.toggle('clear', !asks.length);
+    find('#needs-title').textContent = asks.length
+      ? 'Needs you · ' + asks.length
+      : 'Nothing needs you';
+    find('.asks').replaceChildren(
+      ...asks.slice(0, room).map((r) => {
+        const row = requestRow(r, () => card.showRequest(r.id));
+        row.setAttribute('aria-haspopup', 'dialog');
+        return row;
+      })
+    );
+    const more = find('.more');
+    more.hidden = asks.length <= room;
+    more.textContent = 'See all ' + asks.length;
+    if (focus >= 0) needs.querySelectorAll('button')[focus]?.focus();
+  }
   function placeStars() {
+    const sign = needs.hidden
+      ? null
+      : {
+          x: needs.offsetLeft + needs.offsetWidth + 10,
+          y: needs.offsetTop + needs.offsetHeight + 10
+        };
     const gap = Math.min(34, Math.sqrt((w * Y) / (stars.length + 1)) * 0.52);
     const placed = [];
     for (const star of stars) {
@@ -580,7 +647,10 @@ function paintHarbour(root, card) {
           x = u * w,
           y = v * Y;
         if (
-          (x < Math.max(w * 0.36, 310) && y < h * 0.065 + 34) ||
+          (x < Math.max(w * 0.36, 310) &&
+            y > h * 0.065 - 10 &&
+            y < h * 0.065 + 34) ||
+          (sign && x < sign.x && y > h * 0.065 + 34 && y < sign.y) ||
           Math.hypot(x - 0.215 * w, y - 0.49 * Y) < 34 * S ||
           (x > tx - 47 * S && y > ty - 35 * S)
         )
@@ -596,33 +666,30 @@ function paintHarbour(root, card) {
   }
   function update(data) {
     const same = signature === data.key;
-    if (clock.textContent !== data.clock.text) {
-      clock.textContent = data.clock.text;
-      // Announce a change in what is failing, not each new check time.
-      const spoken = data.clock.text.split(' · ')[0];
-      const status = find('.mast .sr');
-      if (status.textContent !== spoken) status.textContent = spoken;
-    }
+    clock.textContent = data.clock.text;
     clock.classList.toggle('warning', data.clock.tone === 'warning');
-    clock.disabled = !data.failing.length;
     clock.classList.toggle('loading', data.connecting);
+    // Announce a change in what needs you or is failing, not each check time.
+    const spoken = [
+      data.asks.length && data.asks.length + ' need you',
+      data.failing.length
+        ? data.failing.length + ' failing'
+        : data.clock.text.split(' · ')[0],
+      data.failing.length && data.clock.tone === 'warning' && 'checks stopped'
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const status = find('.mast .sr');
+    if (status.textContent !== spoken) status.textContent = spoken;
     if (same) return;
     signature = data.key;
     fresh = data.ok;
-    requests = data.ok && data.ask;
-    lamp.textContent = data.connecting
-      ? 'Checking Dibs'
-      : !fresh
-        ? 'Offline'
-        : data.ask +
-          ' request' +
-          (data.ask === 1 ? '' : 's') +
-          (data.owner ? ' ↗' : '');
-    lamp.parentNode.style.color = requests ? '#ffcd89' : '#e0eafa';
+    asks = data.asks;
+    requests = data.ok && asks.length > 0;
     const beacon = find('.beacon');
     beacon.hidden = !data.owner;
-    if (data.owner) beacon.href = lamp.parentNode.href = data.owner;
-    else lamp.parentNode.removeAttribute('href');
+    if (data.owner) beacon.href = data.owner;
+    root.classList.toggle('stale', !fresh);
     for (const [selector, n, label] of [
       ['.claimed', data.current.length, 'claimed'],
       ['.closed', data.closed.length, 'closed · 24h']
@@ -637,8 +704,16 @@ function paintHarbour(root, card) {
         .map((a) => [a.item.id, a])
     );
     boats = data.current;
-    // Beyond this many they would overlap. The list always has them all.
-    rings = data.failing.slice(0, w < 600 ? 5 : 9);
+    failing = data.failing;
+    const waiting = failing.filter(needsYou).length,
+      held = failing.filter((b) => b.care === 'agent').length;
+    ring.hidden = !failing.length;
+    ring.querySelector('span').textContent = failing.length + ' failing';
+    ring.querySelector('small').textContent = waiting
+      ? waiting + (waiting === 1 ? ' needs you' : ' need you')
+      : (held ? held + ' with an agent · none' : 'None') + ' waiting on you';
+    ring.classList.toggle('asking', waiting > 0);
+    showAsks();
     card.needsLayout = true;
     stars = data.closed
       .sort((a, b) => a.closed - b.closed)
@@ -658,10 +733,7 @@ function paintHarbour(root, card) {
       if (old && !still.matches && fresh)
         flights.push({ x: old.x, y: old.y, u, v, start: performance.now() });
     }
-    if (
-      hover &&
-      ![...rings, ...boats, ...data.closed].some((b) => b.id === hover)
-    )
+    if (hover && ![...boats, ...data.closed].some((b) => b.id === hover))
       inspect(null);
     dirty = true;
     frame(performance.now());
@@ -673,11 +745,7 @@ function paintHarbour(root, card) {
     find('.detail small').textContent =
       (b.lane === 'done'
         ? 'Closed'
-        : isFailing(b)
-          ? 'Failing'
-          : needsYou(b)
-            ? 'Needs you · ' + crew(b.who)
-            : crew(b.who)) +
+        : (needsYou(b) ? 'Needs you · ' : '') + crew(b.who)) +
       ' · ' +
       b.repo;
     find('.detail strong').textContent = b.title;
@@ -738,7 +806,7 @@ function paintHarbour(root, card) {
       !['ArrowRight', 'ArrowLeft'].includes(ev.key)
     )
       return;
-    const items = [...rings, ...boats, ...stars.map((s) => s.item).reverse()];
+    const items = [...boats, ...stars.map((s) => s.item).reverse()];
     const index = items.findIndex((b) => b.id === hover);
     inspect(
       items[
@@ -782,12 +850,12 @@ function refresh() {
   const items = [...world.beads.values()];
   const current = items
     .filter((b) => isLive(b, now) && !isFailing(b))
-    .sort((a, b) => a.started - b.started);
+    .sort((a, b) => needsYou(b) - needsYou(a) || a.started - b.started);
   const failing = items.filter(isFailing).sort((a, b) => b.created - a.created);
   const closed = items.filter(
     (b) => b.lane === 'done' && b.closed > now - 86400000
   );
-  const ask = world.link.requests ?? 0;
+  const asks = world.requests;
   const owner = world.ownerPage?.startsWith('https://')
     ? world.ownerPage
     : null;
@@ -808,7 +876,7 @@ function refresh() {
     current,
     failing,
     closed,
-    ask,
+    asks,
     owner,
     clock,
     connecting,
@@ -816,13 +884,13 @@ function refresh() {
     key: [
       fresh,
       connecting,
-      ask,
+      JSON.stringify(asks),
       owner,
       ...current.map((x) => x.id + x.title + x.who + needsYou(x)),
       '/',
       ...closed.map((x) => x.id + x.title),
       '/',
-      ...failing.map((x) => x.id + x.title + x.care + x.who)
+      ...failing.map((x) => x.id + x.title + x.care + x.who + needsYou(x))
     ].join('|')
   });
   card.refresh(fresh);

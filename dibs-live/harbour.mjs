@@ -53,9 +53,33 @@ function card({
   };
 }
 
+/** Open requests are for the owner, the only person this feed admits. */
+function ask({ id, title, kind, work, when, why, steps, done, options }) {
+  return {
+    id,
+    title,
+    kind,
+    work,
+    when,
+    why,
+    steps,
+    done,
+    options: options.map(({ label, outcome, recommended }) => ({
+      label,
+      outcome,
+      recommended
+    }))
+  };
+}
+
 export function privateEvent(name, data) {
   if (name === 'snapshot')
-    return { ...data, beads: data.beads.filter(visible).map(card) };
+    return {
+      ...data,
+      beads: data.beads.filter(visible).map(card),
+      requests: data.requests.map(ask)
+    };
+  if (name === 'requests') return data.map(ask);
   if (name === 'delta') {
     const gone = [...data.gone],
       changed = [];

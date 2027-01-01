@@ -252,6 +252,9 @@
   touch-action: manipulation;
 }
 #dibs-coast .key > *,
+#dibs-coast .needs button,
+#dibs-coast .ring,
+#dibs-coast .boat-card .how,
 #dibs-coast .log button {
   font: inherit;
   color: inherit;
@@ -276,6 +279,9 @@
   min-height: 44px;
 }
 #dibs-coast.focused .key > *,
+#dibs-coast.focused .needs,
+#dibs-coast.focused .needs button,
+#dibs-coast.focused .ring,
 #dibs-coast.focused .beacon {
   pointer-events: none;
 }
@@ -407,7 +413,8 @@
     background: #193350;
   }
   #dibs-coast .key button:enabled:hover span,
-  #dibs-coast .key a[href]:hover span {
+  #dibs-coast .needs .more:hover,
+  #dibs-coast .ring:hover span {
     text-decoration: underline;
     text-underline-offset: 4px;
   }
@@ -510,25 +517,9 @@
   font-size: clamp(12px, 1.65cqw, 13px);
   font-variant-numeric: tabular-nums;
   color: #d4deeb;
-  background: none;
-  border: 0;
-  padding: 0;
-  min-height: 44px;
-  text-align: left;
-  -webkit-tap-highlight-color: transparent;
 }
 #dibs-coast .mast .clock.warning {
   color: #ffb3a4;
-}
-#dibs-coast .mast .clock:enabled {
-  pointer-events: auto;
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: #ffb3a466;
-  text-underline-offset: 4px;
-}
-#dibs-coast.focused .mast .clock {
-  pointer-events: none;
 }
 #dibs-coast .sr {
   position: absolute;
@@ -544,4 +535,174 @@
 }
 #dibs-coast .failing .excerpt {
   white-space: pre-line;
+}
+
+/* What needs the owner. The most prominent thing on the page. */
+#dibs-coast .needs {
+  position: absolute;
+  z-index: 1;
+  left: max(4.2%, env(safe-area-inset-left));
+  top: calc(max(6.5%, env(safe-area-inset-top) + 10px) + 46px);
+  width: min(430px, 91.6%);
+  background: rgba(9, 27, 52, 0.95);
+  border: 1px solid #ffcf8a66;
+  border-radius: 18px;
+  box-shadow: 0 12px 45px #0108175e;
+  overflow: hidden;
+}
+#dibs-coast .needs h2 {
+  margin: 0;
+  padding: 14px 18px 10px;
+  color: #ffd28a;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.24px;
+}
+#dibs-coast .needs.clear {
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+#dibs-coast .needs.clear h2 {
+  padding: 0;
+  color: #d4deeb;
+  font-size: 15px;
+  font-weight: 500;
+}
+#dibs-coast .needs button {
+  display: block;
+  width: 100%;
+  padding: 10px 18px 11px;
+  border-top: 1px solid #bddcff21;
+  color: #fff4db;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#dibs-coast .needs button:focus-visible {
+  outline-offset: -3px;
+}
+#dibs-coast .needs .more {
+  color: #ffd28a;
+  font-size: 14px;
+}
+#dibs-coast .needs small {
+  display: block;
+  margin-top: 3px;
+  color: #c1d6eb;
+  font-size: 13px;
+  font-weight: 400;
+}
+#dibs-coast .needs .step {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#dibs-coast small.when {
+  color: #ffd9a0;
+}
+#dibs-coast.stale .needs {
+  filter: brightness(0.78);
+}
+/* Every failure, as one quiet item beside its life ring. */
+#dibs-coast .ring {
+  position: absolute;
+  z-index: 1;
+  transform: translateY(-50%);
+  padding: 0 8px 0 50px;
+  border-radius: 12px;
+  color: #dce8f5;
+  font-size: 13px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+#dibs-coast .ring small {
+  display: block;
+  color: #a9bcd2;
+  font-size: 12px;
+}
+#dibs-coast .ring.asking small {
+  color: #ffd28a;
+}
+#dibs-coast .boat-card .how {
+  min-height: 0;
+  color: #ffcb87;
+  cursor: pointer;
+}
+#dibs-coast .entries .lead {
+  margin: 0;
+  padding: 0 20px 14px;
+  color: #c1d6eb;
+  font-size: 14px;
+}
+#dibs-coast .entries .step {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#dibs-coast .entries .back {
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #abdffe;
+  font-size: 14px;
+}
+#dibs-coast .entries .back::before {
+  content: '‹ ';
+}
+#dibs-coast .entries .back::after {
+  content: none;
+}
+#dibs-coast .entries article .when {
+  margin: 0;
+  font-size: 14px;
+}
+#dibs-coast .entries ol,
+#dibs-coast .entries ul {
+  margin: 0;
+  padding-left: 22px;
+}
+#dibs-coast .entries li {
+  margin-bottom: 10px;
+  color: #e3edf8;
+  font-weight: 400;
+  font-size: 15px;
+  line-height: 1.5;
+}
+#dibs-coast .entries li a,
+#dibs-coast .entries p a,
+#dibs-coast .entries small a {
+  display: inline;
+  min-height: 0;
+}
+#dibs-coast .entries .answer {
+  position: sticky;
+  bottom: 14px;
+  box-shadow:
+    0 14px 0 4px #0d2139,
+    0 -8px 14px #0d2139;
+  justify-content: center;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 8px;
+  border-radius: 12px;
+  background: #ffcb87;
+  color: #14233b;
+  font-weight: 650;
+  text-decoration: none;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  #dibs-coast .boat-card .how {
+    min-height: 46px;
+    font-size: 14px;
+  }
+}
+@media (max-height: 560px) {
+  #dibs-coast .needs {
+    top: calc(max(6.5%, env(safe-area-inset-top) + 10px) + 32px);
+  }
 }

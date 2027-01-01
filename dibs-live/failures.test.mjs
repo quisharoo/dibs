@@ -113,14 +113,38 @@ test('only open failures count, with a hub’s own sources added by config', () 
 });
 test('care reports who has it and never predicts dispatch (principle 5)', () => {
   const none = { asks: [], held: false };
-  // Dispatch takes the first two and refuses the third. All read the same here.
-  for (const labels of [
-    ['dispatch'],
-    ['dispatch', 'needs:repo'],
-    ['dispatch', 'needs:host']
-  ])
+  // Dispatch may take either. Neither has been tried, so both read the same.
+  for (const labels of [['dispatch'], ['dispatch', 'needs:repo']])
     assert.equal(careOf({ labels }, none), 'nobody');
   assert.equal(careOf({ labels: ['dispatch', 'parked'] }, none), 'waiting');
   assert.equal(careOf({}, { asks: [], held: true }), 'agent');
   assert.equal(careOf({}, { asks: [{}], held: true }), 'you');
+});
+test('a failure dispatch tried, parked or blocked never reads as untouched', () => {
+  const none = { asks: [], held: false };
+  const care = (labels, metadata, state) =>
+    careOf({ labels, metadata }, { ...none, ...state });
+  assert.equal(care([], { dispatch_attempts: 1 }), 'tried');
+  assert.equal(care([], { dispatch_cycles: '2' }), 'tried');
+  assert.equal(
+    care([], { dispatch_attempts: 0, dispatch_cycles: '0' }),
+    'nobody'
+  );
+  assert.equal(care(['needs:host'], {}), 'parked');
+  assert.equal(care(['needs:host'], { host_parked_by: 'v1' }), 'gaveup');
+  assert.equal(care(['needs:host'], { dispatch_attempts: 2 }), 'gaveup');
+  const skip = { dispatch_skip: 'specialist label needs:metrics' };
+  assert.equal(care(['needs:metrics'], skip), 'parked');
+  assert.equal(care([], skip), 'nobody', 'the label was removed since');
+  assert.equal(
+    care(['needs:host'], { live_check: 'true', dispatch_attempts: 1 }),
+    'waiting'
+  );
+  const blocked = { blocked: true };
+  assert.equal(care([], { dispatch_attempts: 1 }, blocked), 'blocked');
+  assert.equal(care(['parked'], {}, blocked), 'waiting');
+  // Someone working on it, or a question for the owner, is the truer answer.
+  const gaveUp = { dispatch_attempts: 2, host_parked_by: 'v1' };
+  assert.equal(care(['needs:host'], gaveUp, { held: true }), 'agent');
+  assert.equal(care(['needs:host'], gaveUp, { asks: [{}] }), 'you');
 });

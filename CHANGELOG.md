@@ -13,6 +13,11 @@ what counts as the public interface.
 
 ### Changed
 
+- Harbour leads with what needs you. Every open request shows the time it takes,
+  its next step and the link that answers it, including requests on tasks nobody
+  has claimed. Boats that need you are large and named by task, and the rest are
+  small. Failures are one life ring with a count, and each says whether an agent
+  has it, tried it, or it is parked or blocked.
 - A deploy updates and restarts Harbour on a host where `dibs-harbour.service`
   is installed. It now runs from the current release, so a copy in
   `~/services/dibs-live` is no longer used.
@@ -28,11 +33,11 @@ what counts as the public interface.
   `harbour_page=`. The hub reads the address from `HARBOUR_HOST` in
   `~/.config/dibs-harbour.env` and names it only to clients that ask with
   `harbour=1`.
-- Harbour shows open failures as red life rings, with the error, who has it and
-  a link to the source. `HARBOUR_FAILURES` adds your own monitors. It says
-  nothing is failing only when ops-sync recently finished a complete pass on the
-  same host, which ops-sync now records in
-  `~/.local/state/beads-hub/ops-sync-last-run` (`OPS_LAST_RUN`).
+- Harbour shows open failures, with the error, who has it and a link to the
+  source. `HARBOUR_FAILURES` adds your own monitors. It says nothing is failing
+  only when ops-sync recently finished a complete pass on the same host, which
+  ops-sync now records in `~/.local/state/beads-hub/ops-sync-last-run`
+  (`OPS_LAST_RUN`).
 - `dibs-live/` holds Dibs Live and its Harbour view, an optional read-only page
   that shows claimed and recently closed tasks. Set `GITHUB_OWNER` to show PR
   state. See [its README](dibs-live/README.md).

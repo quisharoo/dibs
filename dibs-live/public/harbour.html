@@ -85,21 +85,17 @@
         display: flex;
         align-items: center;
         gap: clamp(12px, 3cqw, 30px);
-        color: #e0eafa;
+        color: #a9bcd2;
       }
       #dibs-coast .key > * {
         display: flex;
         align-items: center;
         gap: 7px;
-        font-size: clamp(12px, 1.75cqw, 15px);
-      }
-      #dibs-coast .key .lamp {
-        margin-left: auto;
-        color: #ffcc87;
+        font-size: 12px;
       }
       #dibs-coast .key svg {
-        width: 18px;
-        height: 18px;
+        width: 14px;
+        height: 14px;
         flex-shrink: 0;
       }
       #dibs-coast .detail {
@@ -134,19 +130,6 @@
         display: none;
       }
       @container (max-width:530px) {
-        #dibs-coast .key {
-          justify-content: space-between;
-          gap: 4px;
-        }
-        #dibs-coast .key > * {
-          flex-direction: column;
-          justify-content: center;
-          gap: 5px;
-          font-size: clamp(11px, 3.2cqw, 13px);
-        }
-        #dibs-coast .key .lamp {
-          margin-left: 0;
-        }
         #dibs-coast .mast {
           gap: 8px;
         }
@@ -154,13 +137,17 @@
     </style>
     <canvas
       role="img"
-      aria-label="Boats show claimed work. Red life rings mark failures. Stars mark tasks closed in the last day. A golden lighthouse means Dibs has requests for you."
+      aria-label="Small boats show claimed work. A large lit boat needs you. A red life ring marks failures. Stars mark tasks closed in the last day. A golden lighthouse means Dibs has requests for you."
     ></canvas>
-    <div
-      class="fleet"
-      role="group"
-      aria-label="Claimed and failing tasks"
-    ></div>
+    <section class="needs" hidden aria-labelledby="needs-title">
+      <h2 id="needs-title"></h2>
+      <div class="asks"></div>
+      <button class="more" type="button" aria-haspopup="dialog"></button>
+    </section>
+    <button class="ring" type="button" hidden aria-haspopup="dialog">
+      <span></span><small></small>
+    </button>
+    <div class="fleet" role="group" aria-label="Claimed tasks"></div>
     <a
       class="beacon"
       hidden
@@ -216,6 +203,9 @@
           <a class="files" hidden target="_blank" rel="noopener noreferrer"
             >Files ↗</a
           >
+          <button class="how" hidden type="button" aria-haspopup="dialog">
+            What to do
+          </button>
           <a class="gate" hidden target="_blank" rel="noopener noreferrer"
             >Answer ↗</a
           >
@@ -246,14 +236,7 @@
           <path d="M1 17q2.5 2 5 0t5 0 5 0 5 0" /></svg
         >Harbour
       </div>
-      <button
-        class="clock loading"
-        type="button"
-        disabled
-        aria-haspopup="dialog"
-      >
-        Connecting to Dibs
-      </button>
+      <span class="clock loading">Connecting to Dibs</span>
       <span class="sr" role="status"></span>
     </div>
     <div class="caption">
@@ -270,13 +253,6 @@
             /></svg
           ><span>Closed in 24h</span>
         </button>
-        <a class="lamp" target="_blank" rel="noopener noreferrer"
-          ><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path
-              d="m12 1 5 4H7zm-4 6h8v4H8zm0 6h8l2 9H6zM0 5l6 2v3l-6 2zm24 0-6 2v3l6 2z"
-            /></svg
-          ><span>Checking Dibs</span></a
-        >
       </div>
       <div class="detail"><small></small><strong></strong></div>
     </div>
