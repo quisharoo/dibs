@@ -345,6 +345,75 @@ test('brief search ranks the best match first and pages without gaps or repeats'
     );
 });
 
+test('several phrases return in one call what separate searches return', async () => {
+  const rows = Array.from({ length: 60 }, (_, i) => row(i));
+  rows[3].title = 'Plan';
+  rows[9].title = 'Trace slow discovery';
+  rows[12].title = 'Discovery fails';
+  const { gateway } = core(rows);
+  const filters = { brief: true, limit: 2, label_any: ['repo:Acme/app'] };
+  const phrases = ['plan', 'discovery', 'nothing like this'];
+  const { results } = /** @type {any} */ (
+    await invokeTool(gateway, 'list', 'a', {
+      ...filters,
+      q: [...phrases, ' plan ']
+    })
+  );
+  /** @type {any[]} */
+  const separate = await Promise.all(
+    phrases.map(async (q) => ({
+      q,
+      .../** @type {object} */ (
+        await invokeTool(gateway, 'list', 'a', { ...filters, q })
+      )
+    }))
+  );
+  assert.deepEqual(results, separate);
+  assert.equal(results[0].items.length, 2);
+  assert.equal(results[1].items.length, 2);
+  assert.deepEqual(results[2].items, []);
+
+  // One phrase's cursor continues as an ordinary search.
+  const { next_cursor } = results[0];
+  const more = await invokeTool(gateway, 'list', 'a', {
+    ...filters,
+    q: 'plan',
+    cursor: next_cursor
+  });
+  assert(ids(more).every((id) => !ids(results[0]).includes(id)));
+  await assert.rejects(
+    invokeTool(gateway, 'list', 'a', {
+      ...filters,
+      q: phrases,
+      cursor: next_cursor
+    }),
+    refused(/one search/)
+  );
+  for (const q of [[], Array(11).fill('plan'), ['']])
+    await assert.rejects(invokeTool(gateway, 'list', 'a', { q }));
+});
+
+test('one failed phrase fails the call instead of looking like no match', async () => {
+  const { gateway } = core([row(1)]);
+  const flaky = /** @type {typeof gateway} */ (
+    Object.assign(
+      async (
+        /** @type {string} */ name,
+        /** @type {string} */ actor,
+        /** @type {any} */ request
+      ) => {
+        if (request.params.q === 'broken') throw new Error('core down');
+        return gateway(name, actor, request);
+      },
+      gateway
+    )
+  );
+  await assert.rejects(
+    invokeTool(flaky, 'list', 'a', { q: ['plan', 'broken'] }),
+    /core down/
+  );
+});
+
 test('a search too broad to rank keeps core order and its cursor', async () => {
   const rows = Array.from({ length: 640 }, (_, i) => row(i));
   const { gateway } = core(rows);

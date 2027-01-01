@@ -67,6 +67,9 @@ what counts as the public interface.
 - `dibs-live/` holds Dibs Live and its Harbour view, an optional read-only page
   that shows claimed and recently closed tasks. Set `GITHUB_OWNER` to show PR
   state. See [its README](dibs-live/README.md).
+- MCP `list` takes up to ten phrases in `q` and returns one page of matches for
+  each under the same filters, so a check for several possible duplicates is one
+  call. A single phrase works as before.
 - MCP connections with `show` can verify up to ten task IDs in one Space with
   `show_batch`. It returns task details and revisions from one snapshot and
   lists missing IDs separately.
