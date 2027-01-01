@@ -123,18 +123,23 @@ export async function registerSpaces(server, spaces, actor, grants, sessions) {
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true }
     },
-    async () => ({
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            spaces: visible,
-            commit,
-            now: new Date().toISOString(),
-            contract: contract(server, names)
-          })
-        }
-      ]
-    })
+    async () => {
+      // Other tools log their core call. Discovery makes none, so name it here
+      // to tell a call that arrived from one lost on the way.
+      console.info('actor=%s operation=list_spaces', actor);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              spaces: visible,
+              commit,
+              now: new Date().toISOString(),
+              contract: contract(server, names)
+            })
+          }
+        ]
+      };
+    }
   );
 }

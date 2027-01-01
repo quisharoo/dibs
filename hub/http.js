@@ -161,7 +161,10 @@ export function createGatewayApp({
     if (enrolling) enrollments.push({ address, at: now });
     requests.push({ address, at: now });
     counts.set(address, count + 1);
-    response.on('finish', () => {
+    // 'close' follows every reply. Without 'finish' the caller left unanswered,
+    // and saw a failure no other line records (hub-e9230ed1ea89a7537b28).
+    response.once('close', () => {
+      const answered = response.writableFinished;
       // The path (never the query, which can carry codes) and, for a refusal,
       // why, so a client that saw tools vanish can be traced (hub-d3xqb).
       // Every 401 says whether a bearer came, even where no handler names why.
@@ -179,11 +182,12 @@ export function createGatewayApp({
         ? ` mcp=${response.locals.mcp} pre_ms=${(response.locals.mcpStart - now).toFixed(2)} rpc_ms=${(end - response.locals.mcpStart).toFixed(2)}`
         : '';
       console.info(
-        'request method=%s path=%s status=%s%s%s',
+        'request method=%s path=%s status=%s%s%s%s',
         request.method,
         logSafe(request.path),
-        response.statusCode,
+        answered || response.headersSent ? response.statusCode : 'none',
         timing,
+        answered ? '' : ' aborted_ms=' + (end - now).toFixed(2),
         reason ? ' reason=' + logSafe(reason) : ''
       );
     });
