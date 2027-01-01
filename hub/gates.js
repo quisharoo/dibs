@@ -6,7 +6,8 @@ import { rankRequests } from './request-urgency.js';
 
 const timing = z.object({
   priority: z.int().min(0).max(4).optional().catch(undefined),
-  due_at: z.iso.datetime({ offset: true }).optional().catch(undefined)
+  due_at: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  created_at: z.iso.datetime({ offset: true }).optional().catch(undefined)
 });
 const gates = z.object({
   has_more: z.boolean(),
@@ -91,7 +92,6 @@ export async function openHumanGates(
 
 /**
  * Each question appears once, with the most pressing task it blocks.
- * Preserve the core's order among equals.
  *
  * @param {OpenGate[]} questions
  * @param {number} [now]

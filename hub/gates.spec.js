@@ -373,7 +373,9 @@ test('Protect human attention: rank the actual blocked work, not the default gat
     priority: 2,
     status: 'open',
     await_type: 'human',
-    description: JSON.stringify(EXAMPLES[0])
+    description: JSON.stringify(EXAMPLES[0]),
+    created_at:
+      id === 'urgent' ? '2026-12-01T00:00:00Z' : '2026-12-02T00:00:00Z'
   }));
   const blocked = [
     { title: 'Later', priority: 3, blocked_by: ['both', 'low'] },
@@ -424,7 +426,7 @@ test('Protect human attention: rank the actual blocked work, not the default gat
   );
 });
 
-test('Calendar deadlines promote work without changing a question or assuming age means urgency', async () => {
+test('A deadline within seven days outranks priority, then the longest wait decides', async () => {
   const now = Date.parse('2026-12-31T21:15:00Z');
   /**
    * @param {string} id
@@ -446,37 +448,46 @@ test('Calendar deadlines promote work without changing a question or assuming ag
     gate('week', 4, '2027-01-07T23:00:00Z'),
     gate('future', 3, '2027-01-08T00:00:00Z'),
     gate('ordinary', 2),
-    { ...gate('escalated', 4), priority: 1 },
+    {
+      ...gate('escalated', 4),
+      priority: 1,
+      created_at: '2026-12-20T00:00:00Z'
+    },
+    { ...gate('waiting', 1), created_at: '2026-12-10T00:00:00Z' },
     { ...gate('deadline', 4), due_at: '2027-01-01T10:00:00Z' }
   ];
   const { now: urgent, next, later } = prioritise(rows, now);
   assert.deepEqual(
     urgent.map((r) => r.gate.id),
     [
-      'critical',
       'overdue',
       'today',
       'deadline',
       'tomorrow',
-      'high',
-      'escalated'
+      'week',
+      'critical',
+      'waiting',
+      'escalated',
+      'high'
     ]
   );
   assert.deepEqual(
     urgent.map((r) => r.reason),
     [
-      'Critical',
       'Overdue · 30 Dec',
       'Due today',
       'Due tomorrow',
       'Due tomorrow',
+      'Due 7 Jan',
+      'Critical',
+      'High priority',
       'High priority',
       'High priority'
     ]
   );
   assert.deepEqual(
     next.map((r) => r.gate.id),
-    ['week', 'ordinary']
+    ['ordinary']
   );
   assert.deepEqual(
     later.map((r) => r.gate.id),

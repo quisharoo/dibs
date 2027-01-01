@@ -863,11 +863,11 @@ human gates. Direct Beads writes remain separate privileged operations.
 ## Human gates
 
 The owner answers human gates in **Inbox**. It shows expiring connections,
-delivered reminders, critical and high-priority work, and deadlines through
-tomorrow first. **Up next** includes normal priority work and deadlines within
-seven days. **Can wait** holds lower priorities. Deadlines use UTC calendar
-days. If the hub cannot establish priority, the question stays visible under
-**Priority unknown**. Refresh to check again.
+delivered reminders, anything overdue or due within seven days, then critical
+and high-priority work. **Up next** holds normal priority work and **Can wait**
+lower priorities. Within each, higher priority comes first, then the longest
+wait. Deadlines use UTC calendar days. If the hub cannot establish priority, the
+question stays visible under **Priority unknown**. Refresh to check again.
 
 Selecting an option is local to the page. **Send answer** records the final
 choice. **Mark done** reports that the owner has finished their part. Wait for

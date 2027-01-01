@@ -26,7 +26,7 @@ function fields(description) {
  *
  * @template {{id:string, blocks?:string}} T
  * @param {T[]} items
- * @param {Map<string, {status?:string, priority?:number, due_at?:string, dependencies?:{depends_on_id:string, type:string}[]}>} issues
+ * @param {Map<string, {status?:string, priority?:number, due_at?:string, created_at?:string, dependencies?:{depends_on_id:string, type:string}[]}>} issues
  * @param {number} [now]
  * @returns {(T & {due:string|null})[]}
  */
@@ -40,7 +40,14 @@ export function byUrgency(items, issues, now = Date.now()) {
     const work = [...blocked.get(item.id)]
       .map((id) => issues.get(id))
       .filter((issue) => issue && issue.status !== 'closed');
-    return { item, priority: gate?.priority, due_at: gate?.due_at, work };
+    return {
+      id: item.id,
+      item,
+      priority: gate?.priority,
+      due_at: gate?.due_at,
+      created_at: gate?.created_at,
+      work
+    };
   });
   return rankRequests(questions, now).map(({ gate, due, days }) => ({
     ...gate.item,

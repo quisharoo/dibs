@@ -77,7 +77,7 @@ function sorted(requests) {
 }
 const ids = (requests) => sorted(requests).map((i) => i.id);
 
-test('Harbour and the owner page put critical work ahead of a deadline this week', () => {
+test('Harbour and the owner page put a deadline this week ahead of critical work', () => {
   const requests = {
     critical: { work: [{ priority: 0 }] },
     week: { work: [{ priority: 3, due_at: '2026-01-05T00:00:00Z' }] }
@@ -92,11 +92,11 @@ test('Harbour and the owner page put critical work ahead of a deadline this week
   const owner = Object.values(prioritise(gates, now))
     .flat()
     .map((r) => r.gate.id);
-  assert.deepEqual(owner, ['critical', 'week']);
+  assert.deepEqual(owner, ['week', 'critical']);
   assert.deepEqual(ids(requests), owner);
 });
 
-test('critical work comes first, then deadlines within each urgency group', () => {
+test('a deadline within seven days comes first, and a later one does not', () => {
   const due = (day, priority = 4) => ({
     work: [{ due_at: day + 'T00:00:00Z', priority }]
   });
@@ -108,10 +108,10 @@ test('critical work comes first, then deadlines within each urgency group', () =
       overdue: due('2025-12-31'),
       today: { due_at: '2026-01-01T00:00:00Z' }
     }),
-    ['urgent', 'overdue', 'today', 'week', 'later']
+    ['overdue', 'today', 'week', 'urgent', 'later']
   );
 });
-test('equal priorities and deadlines preserve inbox order', () => {
+test('equal requests go by the longest wait, then by id', () => {
   const work = (priority, created_at) => ({ created_at, work: [{ priority }] });
   assert.deepEqual(
     ids({
@@ -121,7 +121,7 @@ test('equal priorities and deadlines preserve inbox order', () => {
       p2b: work(2, '2025-12-20T00:00:00Z'),
       p2a: work(2, '2025-12-20T00:00:00Z')
     }),
-    ['p1new', 'p1old', 'p2a', 'p2b', 'p3']
+    ['p1old', 'p1new', 'p2a', 'p2b', 'p3']
   );
 });
 test('a request is as urgent as the most urgent open task it blocks', () => {
@@ -136,7 +136,7 @@ test('a request is as urgent as the most urgent open task it blocks', () => {
       usual: { work: [{ priority: 3 }, { priority: 0, status: 'closed' }] },
       plain: { work: [{ priority: 2 }] }
     }),
-    ['raised', 'one', 'several', 'plain', 'usual']
+    ['several', 'raised', 'one', 'plain', 'usual']
   );
 });
 test('missing data falls through to the next rule and never hides a request', () => {
@@ -147,12 +147,12 @@ test('missing data falls through to the next rule and never hides a request', ()
       nopriority: { work: [{}], created_at: '2025-12-19T00:00:00Z' },
       nostart: { created_at: undefined }
     }),
-    ['baddate', 'nostart', 'nopriority', 'nowork']
+    ['baddate', 'nopriority', 'nowork', 'nostart']
   );
   const unread = byUrgency([{ id: 'b' }, { id: 'a' }], new Map(), now);
   assert.deepEqual(unread, [
-    { id: 'b', due: null },
-    { id: 'a', due: null }
+    { id: 'a', due: null },
+    { id: 'b', due: null }
   ]);
 });
 test('a due date keeps its recorded day in every time zone', () => {

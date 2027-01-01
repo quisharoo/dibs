@@ -17,6 +17,9 @@ what counts as the public interface.
   its next step and the link that answers it, including requests on tasks nobody
   has claimed. Boats that need you are large and named by task, and the rest are
   small. Requests follow the same urgency order as the owner page.
+- **Inbox** and Harbour list requests overdue or due within seven days first,
+  then by priority, then the longest wait. A deadline more than a day away used
+  to come after critical and high-priority work (hub-hdapi).
 - Harbour shows failures as one life ring that says whether agents are fixing
   them and whether you have anything to do. Tasks that report the same workflow
   or PR count as one problem. Each problem says in plain words what is failing
