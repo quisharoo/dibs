@@ -645,6 +645,8 @@ class AutoMerge(unittest.TestCase):
                 return [{"statusCheckRollup": [], **item} for item in prs]  # gh always sends the field asked for
             if "/statuses" in path:
                 return list(posted)
+            if "/issues/comments?" in path:
+                return []
             if "comments" in path:
                 mine = [{"user": {"login": "Quisharoo"}, "body": sync.REVIEW_REQUEST.format(sha=sha)} for sha in asked]
                 receipt = ("<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Nice!\n\n"
@@ -947,6 +949,51 @@ class AutoMerge(unittest.TestCase):
                 comments.append({"user": bot, "body": "codex-review-receipt:v1 Didn't find any major issues "
                                  f"**Reviewed commit:** `{head[:9]}`"})
                 self.assertEqual(tick(elapsed + 1, passed=True), ([], []))
+
+    def test_another_clean_review_wakes_only_quota_waiters_once(self):
+        now = datetime.now(timezone.utc)
+        ago = lambda minutes: (now - timedelta(minutes=minutes)).isoformat()
+        bot = {"login": sync.CODEX + "[bot]"}
+        owner = {"login": sync.AUTO_MERGE_AUTHOR}
+        candidate = pr(headRefOid="abc", author=owner)
+        state = '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"abc","status":"failed"}} -->'
+        comments = [{"user": bot, "updated_at": ago(25), "body": state},
+                    {"user": bot, "created_at": ago(25), "body": sync.REVIEW_LIMIT}]
+        receipt = {"user": bot, "created_at": ago(2), "issue_url": "https://api.github.com/repos/o/r/issues/8",
+                   "body": "codex-review-receipt:v1 Didn't find any major issues. **Reviewed commit:** `abcdef1`"}
+
+        def tick(signal, source="o/r"):
+            _, writes, _, _ = self.gh([candidate], posted=[first_seen()])
+            answer = sync.command
+            def github(*args, parse=True):
+                if args[:3] == ("gh", "api", "--paginate"):
+                    return [comments]
+                if "/issues/comments?" in args[-1]:
+                    if signal is None:
+                        raise RuntimeError("unavailable")
+                    return [signal] if f"repos/{source}/" in args[-1] else []
+                return answer(*args, parse=parse)
+            with patch.object(sync, "command", github), patch.object(sync, "REVIEWED_REPOS", ("o/r", "o/other")):
+                sync.review_status("o/r", True)
+            self.assertEqual([w["state"] for w in writes if "state" in w], ["pending"])
+            return [w["body"] for w in writes if "body" in w]
+
+        for ignored in [None, dict(receipt, user=owner), dict(receipt, created_at=ago(26)),
+                        dict(receipt, issue_url="https://api.github.com/repos/o/r/issues/7"),
+                        dict(receipt, body=sync.REVIEW_LIMIT)]:
+            self.assertEqual(tick(ignored), [])
+        summary = dict(receipt, created_at=ago(40), updated_at=ago(1),
+                       body=state.replace('"failed"', '"completed","has_any_findings":false'))
+        self.assertEqual(len(tick(summary)), 1)
+        self.assertEqual(tick(dict(summary, body=summary["body"].replace("false", "true"))), [])
+        asks = tick(receipt)
+        self.assertEqual(len(asks), 1, "Retry on fresh Codex evidence instead of waiting three hours")
+        comments.append({"user": owner, "created_at": ago(1), "body": asks[0]})
+        self.assertEqual(tick(receipt), [])
+        comments.append({"user": bot, "created_at": ago(0.5), "body": sync.REVIEW_LIMIT})
+        self.assertEqual(tick(receipt), [])
+        self.assertEqual(len(tick(dict(receipt, created_at=ago(0), issue_url="https://api.github.com/repos/o/other/issues/7"),
+                                  "o/other")), 1)
 
     def test_an_exhausted_review_limit_waits_and_asks_again_by_itself(self):
         # hub-1qp6c, hub-5x0ci: credits came back, and nothing asked Codex again.
