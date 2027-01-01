@@ -18,12 +18,29 @@ what counts as the public interface.
   has claimed. Boats that need you are large and named by task, and the rest are
   small. Failures are one life ring with a count, and each says whether an agent
   has it, tried it, or it is parked or blocked.
+- A failed CI job or PR that dispatch watches gets three tries instead of two,
+  and a `stuck` report no longer ends them. The last try goes to
+  `fallback_worker` or `host_fallback_worker` when set. A new failure brings new
+  tries.
+- A red run that a worker already answered no longer uses up another try. The
+  task waits for the next run.
+- A failing Dependabot PR gets a replacement PR from main. Dispatch used to
+  refuse it.
+- While Codex is out of review credits, `codex-review` stays pending and
+  ops-sync asks again after 3, 6 and 12 hours, then daily. It used to fail,
+  which filed a task no worker could do.
+- A PR with a failed check is reported even while its `codex-review` is pending.
+- ops-sync lists a repository's branches once instead of once per merged PR.
+  That took about a third of each run and grew until a run reached its time
+  limit.
 - A deploy updates and restarts Harbour on a host where `dibs-harbour.service`
   is installed. It now runs from the current release, so a copy in
   `~/services/dibs-live` is no longer used.
 
 ### Added
 
+- A dispatched change can carry a `Release video: none, <reason>` line in its
+  commit message.
 - Dispatch keeps working when its worker cannot run at all, such as when the
   account is out of credits. Set `fallback_worker` and `host_fallback_worker` in
   `dispatch.json` to name a second worker. Without them the queue waits and no

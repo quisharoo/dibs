@@ -26,8 +26,9 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
   PR's net diff from its merge base stays the same. When the diff changes,
   ops-sync requests another review once per head only for PRs authored by the
   configured owner (`auto_merge_author`). Other authors wait for review. A
-  missing first review leaves auto-merge pending. The owner can instead use the
-  manual path below (hub-15tj4).
+  missing first review leaves auto-merge pending. While Codex is out of review
+  credits, the check stays pending and ops-sync asks again until it can review
+  (hub-niz14). The owner can instead use the manual path below (hub-15tj4).
 - A Dibs cloud hook refresh can land without a second review when ops-sync
   verifies the exact output from the prepared main release. It checks the owner,
   repository, branch, single parent and complete file trees. Only
@@ -42,10 +43,11 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
 - beads-hub deploys itself from `main` every 5 minutes. A failed deploy files a
   bead with the log; a deploy deferred over an hour files one too.
 - Unattended work runs headless through ops-dispatch (the dispatch labels in
-  `policy.json`), highest priority first, two tries per bead, in the bead's
-  `repo:` checkout. The [dispatcher](../dispatch.md) owns the claim. It hands
-  waits to ops-sync, which returns verification to the queue. The merge closer
-  closes any open bead named on a `Bead:` line of a PR merged in the last 7 days
+  `policy.json`), highest priority first, two tries per bead (three for a
+  watched CI job or PR), in the bead's `repo:` checkout. The
+  [dispatcher](../dispatch.md) owns the claim. It hands waits to ops-sync, which
+  returns verification to the queue. The merge closer closes any open bead named
+  on a `Bead:` line of a PR merged in the last 7 days
   ([dispatch](../dispatch.md)). A bead changed after the merge stays open,
   unless the only change was its lapsed claim being released (hub-pkqtw).
 - A repo can list the paths whose changes need Codex in

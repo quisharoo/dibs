@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -35,6 +36,19 @@ class PublicationSubject(unittest.TestCase):
                 row = dict(id="hub-43.1", title="PR org/app#7 stuck", commit=given)
                 self.assertEqual(dispatch.publication_subject(row), expected)
                 self.assertEqual(dispatch.publication_message(row), expected + "\n\nBead: hub-43.1")
+
+    def test_only_a_bounded_release_video_line_survives_beside_the_subject(self):
+        # hub-cgcs8: onemore's release video check reads this line, and publication dropped it.
+        line = "Release video: none, only snapshot tests load different photos"
+        message = dispatch.publication_message(dict(id="hub-43", commit="fix: load photos\n\n" + line))
+        self.assertEqual(message, f"fix: load photos\n\n{line}\n\nBead: hub-43")
+        for other in ("Release video: none,", "Release video: none, " + "x" * 201, "Release video: skip",
+                      "Signed-off-by: someone", line + "\nReviewed-by: someone"):
+            with self.subTest(other=other):
+                row = dict(id="hub-43", commit="fix: load photos\n\n" + other)
+                self.assertIsNone(dispatch.commit_lines(row)[1])
+                with contextlib.suppress(dispatch.Refusal):  # Too long once joined to the subject.
+                    self.assertEqual(len(dispatch.publication_message(row).splitlines()), 3)
 
     def test_refuses_a_missing_unconventional_or_overlong_subject(self):
         for given in (None, "", "Fix the helper", "wip: thing", "fix:", "fix: " + "x" * 96, "fix: " + "🙂" * 48):
@@ -375,6 +389,8 @@ class DisposableCheckout(unittest.TestCase):
         self.enterContext(patch.object(dispatch, "HOST_WORKER", ["sh", "-c", script, "sh", "{report}"]))
         self.enterContext(patch.object(dispatch, "as_worker_user", lambda args, env: args))
         self.enterContext(patch.object(dispatch, "sweep_worker"))
+        # Without sudo these would be the simulators of whoever runs the tests.
+        self.enterContext(patch.object(dispatch, "stop_simulators"))
         dispatch.dispatch(self.row, "org/app")
 
     REPORT = """echo '{"result":"done","summary":"Fixed","commit":"fix: change the file"}' > "$1"\n"""

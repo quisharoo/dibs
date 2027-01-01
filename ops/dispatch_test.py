@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 import dispatch as d
 import sync
-from fake_commands import Hub
+from fake_commands import Hub, RealSimulator
 
 
 def claimed(row):
@@ -412,7 +412,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
 
     def test_exhausted_observation_releases_in_one_dispatch(self):
         for label in ("github-actions", "github-pr"):
-            row = dict(task(dispatch_attempts=d.LIMIT, dispatch_owner="supervisor"),
+            row = dict(task(dispatch_attempts=d.OBSERVED_LIMIT, dispatch_owner="supervisor"),
                        labels=["dispatch", "repo:app", label], external_ref="github:org/app:pr:7")
             hub = Hub([row])
             with hub.dispatch(d), patch.object(d, "repair_target", return_value="branch"):
@@ -468,14 +468,83 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
             d.release_stale([intake, held, task_bead])
         self.assertEqual(hub.writes, [])
 
-    def test_worker_stuck_is_not_dispatchs_failure(self):
-        row = dict(claimed(task(blocked_retry="1")), labels=["dispatch", "github-pr", "repo:app"],
-                   external_ref="github:org/app:pr:7")
+    def test_a_stuck_observation_gets_three_tries_and_the_last_is_another_workers(self):
+        # hub-niz14: one stuck verdict left a PR under needs:host, waiting for nobody.
+        row = dict(task(), labels=["dispatch", "github-pr", "repo:app"], external_ref="github:org/app:pr:7")
+        hub = Hub([row])
+        tries = []
+
+        def work(given, *_):
+            tries.append((given["last_try"], "Earlier tries" in given["supervisor"]))
+            return dict(result="stuck", summary=f"Reason {len(tries)}")
+
+        with (
+            hub.dispatch(d),
+            patch.object(d, "repair_target", return_value=("7", "fix", "abc")),
+            patch.object(d, "checkout", return_value=(d.LOG, "abc")),
+            patch.object(d, "prepare_merge"), patch.object(d, "worker_dependencies"), patch.object(d, "discard"),
+            patch.object(d, "work", side_effect=work),
+        ):
+            for _ in range(d.OBSERVED_LIMIT):
+                self.assertTrue(d.eligible(row))
+                d.dispatch(json.loads(json.dumps(row)), "org/app")
+            self.assertTrue(d.eligible(row))
+            d.dispatch(json.loads(json.dumps(row)), "org/app")
+        self.assertEqual(tries, [(False, False), (False, False), (True, True)])
+        self.assertEqual(row["comments"], [f"Worker stuck: Reason {n}" for n in (1, 2, 3)])
+        self.assertFalse(d.eligible(row))
+        self.assertEqual((row["status"], row["metadata"][d.PARKED_BY]), ("open", d.VERSION))
+        self.assertEqual(hub.matching("bdh", "gate"), [])
+
+    def test_an_observation_that_needs_only_a_green_run_waits_for_it(self):
+        # hub-cyn70, hub-k8bnx: the fix had merged, and "only verification remains" failed both tries.
+        row = dict(claimed(task()), labels=["github-actions"], external_ref="github:org/app:nightly:job")
         hub = Hub([row])
         with hub.dispatch(d):
-            d.blocked(row, "needs a device")
-        self.assertIn("needs:host", row["labels"])
-        self.assertNotIn(d.PARKED_BY, row["metadata"])
+            d.finish(row, "org/app", Path("."), "abc",
+                     dict(result=d.PENDING, summary="Fixed in PR 7", checks=["Next nightly passes"]))
+        self.assertEqual(row["status"], "blocked")
+        self.assertIn(d.PARKED, row["labels"])
+        self.assertTrue(row["metadata"]["awaiting_source"])
+        self.assertIn("Next nightly passes", str(hub.matching("bdh", "update")[-1]))
+
+    def test_a_dependabot_pr_is_replaced_from_main_and_its_branch_never_pushed(self):
+        # codex-review passes Dependabot's PRs unread, so a worker's commit there would skip review.
+        row = dict(claimed(task()), labels=["dispatch", "github-pr", "repo:app"], external_ref="github:org/app:pr:7")
+        view = dict(state="OPEN", author=dict(login=d.DEPENDABOT), headRefName="dependabot/npm", headRefOid="abc",
+                    baseRefName="main", isCrossRepository=False, isDraft=False, labels=[])
+        with Hub(views={"7": dict(view, isCrossRepository=True)}).dispatch(d), self.assertRaises(d.Refusal):
+            d.repair_target(dict(row), "org/app")
+        hub = self.repair_checkout()
+        hub.beads[row["id"]] = row
+        hub.views["7"] = view
+        with tempfile.TemporaryDirectory() as root, hub.dispatch(d):
+            self.assertIsNone(d.repair_target(row, "org/app"))
+            d.worker_context(row, "org/app")
+            self.assertIn("PR 7 is Dependabot's", row["supervisor"])
+            d.finish(row, "org/app", Path(root), "abc",
+                     dict(result="done", summary="Bumped", commit="chore(deps): bump the npm group"))
+        push, = hub.matching("git", *d.NO_HOOKS, "push")
+        self.assertEqual(push[-1], "HEAD:refs/heads/dispatch/hub-43-abc")
+        self.assertEqual(row["metadata"]["pr"], "42")
+
+    def test_a_repair_that_needs_only_the_release_video_line_is_published(self):
+        # hub-cgcs8: onemore#3950 needed this line and no file.
+        line = "Release video: none, only the tests load other photos"
+        row = dict(claimed(task()), labels=["dispatch", "github-pr", "repo:app"], external_ref="github:org/app:pr:7",
+                   repair=("7", "fix/helper", "abc"))
+        hub = self.repair_checkout()
+        hub.beads[row["id"]] = row
+        hub.reply("git", "status", value="")
+        hub.reply("git", "diff", "--cached", "--name-only", value="")
+        with tempfile.TemporaryDirectory() as root, hub.dispatch(d), \
+                patch.object(d, "repair_target", return_value=row["repair"]):
+            d.finish(row, "org/app", Path(root), "abc",
+                     dict(result="done", summary="Explained", commit="chore: explain the release video\n\n" + line))
+        commit, = hub.matching("git", *d.NO_HOOKS, "commit")
+        self.assertIn("--allow-empty", commit)
+        self.assertEqual(commit[-1], f"chore: explain the release video\n\n{line}\n\nBead: hub-43")
+        self.assertEqual(row["metadata"]["pr"], "7")
 
     def test_exhausted_update_refusal_names_step_without_private_input(self):
         row = dict(task(dispatch_cycles=d.CYCLE_LIMIT), labels=["github-actions"], external_ref="github:org/app:job")
@@ -1559,6 +1628,12 @@ os.execv(command[0], command)
                 self.assertEqual(self.simctl(tmp), ["list devices booted -j with", "shutdown all with"])
                 self.assertFalse((tmp / "booted").exists())
 
+    def test_no_ops_test_can_reach_a_real_simulator(self):
+        # "help" changes nothing, should the guard in fake_commands ever be gone.
+        for command in (["/usr/bin/xcrun", "simctl", "help"], ["sudo", "-n", "/usr/bin/xcrun", "simctl", "help"]):
+            with self.subTest(command=command), self.assertRaises(RealSimulator):
+                subprocess.run(command, capture_output=True, timeout=30)
+
     def test_the_operators_own_simulators_are_left_alone(self):
         tmp, env = self.worker_account()
         with patch.object(d, "WORKER_USER", None):
@@ -1603,12 +1678,21 @@ class WorkerFallback(unittest.TestCase):
         self.addCleanup(d.IDLE.clear)
         self.runs = 0
 
-    def work(self, worker, fallback=None):
+    def work(self, worker, fallback=None, **row):
         self.runs += 1
         root = self.tmp / f"repo{self.runs}"  # each bead gets a fresh checkout
         root.mkdir()
         with patch.object(d, "WORKER", worker), patch.object(d, "FALLBACK_WORKER", fallback):
-            return d.work(task(), "org/app", root, "abc")
+            return d.work(dict(task(), **row), "org/app", root, "abc")
+
+    def test_the_last_try_goes_to_the_other_worker_first(self):
+        self.assertEqual(self.work(self.DONE, self.SPARE, last_try=True)["summary"], "spare")
+        self.assertEqual(self.work(self.DONE, self.DOWN, last_try=True)["summary"], "main")
+        self.assertEqual(self.work(self.DONE, last_try=True)["summary"], "main")
+        # One that fails midway leaves changes behind, so no other worker continues in that checkout.
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.work(self.DONE, self.PICKY, last_try=True)
+        self.assertFalse(d.worker_down().exists(), "a second opinion says nothing about the configured worker")
 
     def test_fallback_takes_beads_until_the_worker_answers_again(self):
         with self.assertRaises(d.WorkerDown):

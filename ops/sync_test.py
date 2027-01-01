@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from urllib.parse import unquote
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
@@ -199,6 +198,14 @@ class StuckReasons(unittest.TestCase):
         self.assertEqual(self.reasons(statusCheckRollup=[check("validation", "FAILURE"),
                                                          {"context": "validation", "state": "PENDING"}]), [])
         self.assertEqual(self.reasons(mergeable="CONFLICTING", isDraft=True), [])
+
+    def test_a_pending_review_does_not_hide_another_failed_check(self):
+        # ops-sync asks for the repeat review only once the others pass, so nobody was told.
+        rollup = [check("validation", "FAILURE"), {"context": "codex-review", "state": "PENDING"}]
+        self.assertEqual(sync.stuck_reasons(pr(statusCheckRollup=rollup), {"validation", "codex-review"}, NOW),
+                         ["required checks failed: validation"])
+
+    def test_a_recent_update_is_still_in_motion(self):
         recent = (NOW - timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
         self.assertEqual(self.reasons(mergeable="CONFLICTING", updatedAt=recent), [])
 
@@ -395,20 +402,20 @@ class Pulls(unittest.TestCase):
 
 
 class Unlanded(unittest.TestCase):
-    def run_source(self, merged, open_heads=(), tips=None, ahead=None, existing=None):
+    def run_source(self, merged, open_heads=(), tips=None, ahead=None, existing=None, listed=True):
         tips, ahead = tips or {}, ahead or {}
+        self.listings = 0
         def route(*args, parse=True):
             if args[:3] == ("gh", "pr", "list"):
                 return list(merged) if "merged" in args else [{"headRefName": h} for h in open_heads]
             if args[:3] == ("gh", "pr", "view"):
                 return self.merged(number=int(args[3]), branch=f"old/{args[3]}")
-            if args[:2] == ("gh", "api") and "/matching-refs/heads/" in args[2]:
-                branch = unquote(args[2].split("/matching-refs/heads/", 1)[1])
-                if branch == "fail/api":
-                    raise RuntimeError("gh api exited 1")
-                # Prefix match, as GitHub does: feat/x also matches feat/x-2.
-                return [{"ref": f"refs/heads/{name}", "object": {"sha": sha}}
-                        for name, sha in tips.items() if name.startswith(branch)]
+            if args[:2] == ("gh", "api") and "/matching-refs/heads/" in args[-1]:
+                self.listings += 1
+                if isinstance(tips, Exception):
+                    raise tips
+                refs = [{"ref": f"refs/heads/{name}", "object": {"sha": sha}} for name, sha in tips.items()]
+                return [refs, [{"ref": "refs/heads/main", "object": {"sha": "m"}}]] if listed else [[]]
             if args[:2] == ("gh", "api") and "/compare/" in args[2]:
                 base, tip = args[2].rsplit("/", 1)[-1].split("...")
                 later, on_main = ahead.get(tip, ([], []))
@@ -450,7 +457,14 @@ class Unlanded(unittest.TestCase):
     def test_a_failed_branch_lookup_never_retires_recovery_work(self):
         existing = {"github:o/r:unlanded:7": {"status": "open"}}
         with self.assertRaises(RuntimeError):
-            self.run_source([self.merged(branch="fail/api")], existing=existing)
+            self.run_source([self.merged()], tips=RuntimeError("gh api exited 1"), existing=existing)
+        with self.assertRaises(RuntimeError):  # An empty or cut listing is not "every branch is deleted".
+            self.run_source([self.merged()], listed=False, existing=existing)
+
+    def test_branches_are_listed_once_however_many_prs_merged(self):
+        # hub-niz14: one lookup per merged PR took 70 of 198 seconds and grew until the run timed out.
+        self.run_source([self.merged(number=n, branch=f"feat/{n}") for n in range(1, 40)])
+        self.assertEqual(self.listings, 1)
 
     def test_a_branch_whose_name_prefixes_another_is_not_confused_with_it(self):
         self.assertEqual(self.run_source([self.merged()], tips={"feat/x-2": "bbb"}, ahead={"bbb": (["b1"], [])}), [])
@@ -865,6 +879,48 @@ class AutoMerge(unittest.TestCase):
             with arm:
                 sync.auto_merge("o/r", True)
             self.assertEqual(writes, [{"expected_head_sha": "next"}])
+
+    @patch.object(sync, "HUB_REPOSITORY", "o/r")
+    def test_a_pr_waiting_for_review_credits_passes_the_turn(self):
+        limited = pr(baseRefName="main", mergeStateStatus="BLOCKED", autoMergeRequest={"mergeMethod": "SQUASH"},
+                     statusCheckRollup=[check("validation", "SUCCESS"), {"context": "codex-review", "state": "PENDING"}])
+        behind = ready_behind(number=8, headRefOid="next")
+        for waiting, expected in (((), []), ({7}, [{"expected_head_sha": "next"}])):
+            _, writes, _, arm = self.gh([limited, behind], strict=True)
+            with arm:
+                sync.auto_merge("o/r", True, waiting)
+            self.assertEqual(writes, expected)
+
+    def test_an_exhausted_review_limit_waits_and_asks_again_by_itself(self):
+        # hub-1qp6c, hub-5x0ci: credits came back, and nothing asked Codex again.
+        candidate = pr(headRefOid="abc", baseRefName="main", author={"login": sync.AUTO_MERGE_AUTHOR})
+        now = datetime.now(timezone.utc)
+        def ago(hours):
+            return (now - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+        codex, owner = {"login": sync.CODEX + "[bot]"}, {"login": "Quisharoo"}
+        state = ('<!-- codex-review-state:v1 {"code_review": {"commit_sha": "abc", "status": "failed"}} -->')
+        ask = {"user": owner, "body": sync.REVIEW_REQUEST.format(sha="abc")}
+        limit = {"user": codex, "body": sync.REVIEW_LIMIT + ". See the dashboard."}
+        for author, failed, rest, verdict, asks in [
+                (None, 4, [dict(limit, created_at=ago(4))], "pending", 1),
+                (None, 2, [dict(limit, created_at=ago(2))], "pending", 0),
+                (None, 9, [dict(ask, created_at=ago(5)), dict(limit, created_at=ago(5))], "pending", 0),
+                (None, 9, [dict(ask, created_at=ago(7)), dict(limit, created_at=ago(7))], "pending", 1),
+                (None, 99, [dict(ask, created_at=ago(h)) for h in (80, 70, 60, 50, 25)]
+                 + [dict(limit, created_at=ago(25))], "pending", 1),                            # daily at most
+                ({"login": "contributor"}, 4, [dict(limit, created_at=ago(4))], "pending", 0),  # costs the owner
+                (None, 1, [dict(limit, created_at=ago(9))], "failure", 0),                      # an older refusal
+                (None, 4, [dict(limit, user=owner, created_at=ago(4))], "failure", 0)]:         # not Codex's word
+            with self.subTest(failed=failed, rest=rest):
+                _, writes, _, _ = self.gh([dict(candidate, **({"author": author} if author else {}))],
+                                          posted=[first_seen()])
+                answer = sync.command
+                comments = [{"user": codex, "body": state, "updated_at": ago(failed)}, *rest]
+                sync.command = lambda *args, parse=True: (
+                    [comments] if args[:3] == ("gh", "api", "--paginate") else answer(*args, parse=parse))
+                self.assertEqual(sync.review_status("o/r", True), {7} if verdict == "pending" else set())
+                self.assertEqual([w["state"] for w in writes if "state" in w], [verdict])
+                self.assertEqual(len([w for w in writes if "body" in w]), asks)
 
     def test_a_clean_re_review_resolves_the_findings_it_did_not_raise_again(self):
         # beads-hub#139: a worker fixed the P1 but cannot resolve threads, so the gate stayed red.
@@ -1526,10 +1582,28 @@ class Reconcile(unittest.TestCase):
             return [c for c in calls if c[:2] == ("bdh", "update")]
         (update,) = updates(self.bead(labels=["ci", "needs:host"]), "github:o/r:nightly-ci:build")
         self.assertEqual(update[update.index("--remove-label") + 1], "needs:host")
+        self.assertIn("dispatch_attempts=0", update)  # Otherwise dispatch parks it again without a try.
         for bead, ref in [(self.bead(labels=["needs:host"], assignee="pro/claude/1"), "github:o/r:nightly-ci:build"),
                           (self.bead(labels=["needs:host"]), "betterstack:heartbeat:1"),
                           (self.bead(labels=["ci"]), "github:o/r:nightly-ci:build")]:
             self.assertFalse(any("--remove-label" in c for c in updates(bead, ref)), ref)
+
+    def test_a_ci_wait_ends_on_a_new_failed_run_not_the_one_already_answered(self):
+        # hub-s6pao: the fix had merged, and the old red run spent the second try 10 minutes later.
+        ref = "github:o/r:nightly-ci:build"
+        bead = self.bead(status="blocked", labels=["ci", "github-actions", sync.PARKED],
+                         metadata={"awaiting_source": True})
+        hub = Hub([bead])
+        def run(stamp):
+            return sync.observation(ref, "t", "failed", "link", f"updated {stamp}", "done", run_updated=stamp)
+        marker = sync.hashlib.sha256(json.dumps(["failed", run("1")[4]], sort_keys=True).encode()).hexdigest()[:16]
+        bead["description"] = f"[ops-sync {marker} failed]"
+        with patch.object(sync, "command", hub):
+            sync.reconcile(run("1"), {ref: bead}, True)
+            self.assertEqual(hub.writes, [])
+            sync.reconcile(run("2"), {ref: bead}, True)
+        self.assertEqual(bead["status"], "open")
+        self.assertNotIn("awaiting_source", bead["metadata"])
 
     def test_claimed_bead_is_noted_once_and_left_to_its_holder(self):
         kinds, _ = self.run_with(self.bead(assignee="pro/codex/abc"), "unstuck")

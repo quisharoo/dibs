@@ -24,6 +24,9 @@ import uuid
 HOME = Path.home()
 LOG = HOME / "Library/Logs/ops-dispatch"
 LIMIT = 2
+# A monitored CI job or PR has nobody else to fix it, so its last try goes to the
+# fallback worker: a different model, with the earlier reasons in the notes.
+OBSERVED_LIMIT = 3
 WORKER_TIMEOUT = 60 * 60
 CYCLE_LIMIT = 6
 # Provider errors before the bead's attempt count (hub-uzp4x).
@@ -109,9 +112,9 @@ LIVE_CHECK = "live_check"
 
 def meets_host(row):
     """A host worker with its own OS account can take needs:host work: it has the
-    machine but none of the operator's logins. Dispatch and ops-sync also use the
-    label to hold a monitored bead they gave up on, or one whose PR has merged and
-    waits for a live check; those stay with an operator."""
+    machine but none of the operator's logins. Dispatch also uses the label to hold a
+    monitored bead whose tries are spent until its source brings a new failure, and
+    ops-sync to mark one whose PR has merged and waits for a live check."""
     return bool(HOST_WORKER and WORKER_USER and not observed(row)
                 and not (row.get("metadata") or {}).get(LIVE_CHECK))
 
@@ -200,6 +203,8 @@ done: your change is ready for a PR, or you checked that nothing needs changing.
 {PENDING}: code and local tests are complete and only live verification after merge remains.
 Include a nonempty checks list only for this result. Never perform privileged checks yourself.
 commit and finding are needed only when you changed files.
+If the repository asks for it, commit may end with one more line, "Release video: none, <reason>". No other line is
+published. On a PR checkout that line counts as a change by itself.
 stuck: you could not do or check something the task needs. Say exactly what is missing.
 {row.get("supervisor", "")}"""
 
@@ -681,20 +686,25 @@ def worker_down():
     return LOG / "worker-down"
 
 
-def run_available(run, worker, fallback, text, log):
+def run_available(run, worker, fallback, text, log, *, other=False):
     """Run the configured worker, or the fallback while that one cannot run at all.
+    `other` means the configured worker already gave up on this bead: the fallback
+    takes it if it can complete that small turn.
     A failed worker is asked for one small turn: if it answers, the failure was
     the bead's and counts as before. If it does not, the bead goes back unspent
     and later beads take the fallback, each from a clean checkout, until the
     configured worker answers again."""
-    def answers():
+    def answers(candidate=worker):
         try:
-            run(worker, PROBE)
+            run(candidate, PROBE)
         except subprocess.CalledProcessError:
             return False
         return True
 
     down = worker_down()
+    if other and fallback and not down.exists() and answers(fallback):
+        print("Earlier tries failed: running the fallback worker", file=log, flush=True)
+        return run(fallback, text)
     if down.exists() and answers():
         down.unlink(missing_ok=True)
         print("The configured worker runs again", file=log, flush=True)
@@ -841,7 +851,7 @@ def work(row, repo, root, sha):
                 stack.callback(reclaim_checkout, repo, root)
                 lend_checkout(row, root, sha)
             run_available(run, HOST_WORKER if host else None, HOST_FALLBACK_WORKER if host else FALLBACK_WORKER,
-                          brief(row, repo, sha), log)
+                          brief(row, repo, sha), log, other=bool(row.get("last_try")))
         # The operator can read files the worker cannot, so never follow its link to one.
         if WORKER_USER and ((root / SCRATCH).is_symlink() or output.is_symlink() or not output.is_file()):
             raise Refusal("Unexpected worker report")
@@ -948,6 +958,9 @@ def same_name(a, b):
     return isinstance(a, str) and a.casefold() == b.casefold()
 
 
+DEPENDABOT = "app/dependabot"
+
+
 def repair_target(row, repo, *, before_push=False):
     ref = (row.get("external_ref") or "").split(":recurrence:", 1)[0]
     match = re.fullmatch("github:" + re.escape(repo) + r":pr:([1-9][0-9]*)", ref)
@@ -972,6 +985,11 @@ def repair_target(row, repo, *, before_push=False):
             row["settled"] = True
         return None
     branch = pr["headRefName"]
+    if pr["author"]["login"] == DEPENDABOT and not pr["isCrossRepository"] and not repair:
+        # codex-review passes this author's PRs unread, so a worker's commit on one would
+        # merge unreviewed. The fix goes in its own PR, which Codex does review.
+        row["replaces"] = number
+        return None
     if (
         pr["isCrossRepository"]
         or not same_name(pr["author"]["login"], repo.split("/")[0])
@@ -1081,10 +1099,23 @@ def merge_base(repo, ident, root, number, base):
 COMMIT_TYPES = ("build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test")
 
 
+# The one line a repository may require in a commit message that only the author of the
+# change can write: onemore's release video check reads it (hub-cgcs8).
+RELEASE_VIDEO = re.compile(r"Release video: none, \S.{0,199}")
+
+
+def commit_lines(row):
+    """The worker's subject, and the release video line when it gave one."""
+    lines = [line.strip() for line in str(row.get("commit") or "").splitlines() if line.strip()]
+    if len(lines) > 1 and RELEASE_VIDEO.fullmatch(lines[-1]):
+        return "\n".join(lines[:-1]), lines[-1]
+    return "\n".join(lines), None
+
+
 def publication_subject(row):
     """The worker's own subject for its change (hub-62lq7): 'chore: dispatch <bead>'
     named the dispatch, not the change, on a commit that changed code."""
-    subject = re.sub(r"[\s\x00\ufeff]+", " ", str(row.get("commit") or "")).strip().rstrip(" .")
+    subject = re.sub(r"[\s\x00\ufeff]+", " ", commit_lines(row)[0]).strip().rstrip(" .")
     if not subject and row.get("merge"):
         subject = "chore: merge " + (row.get("repair_base") or "the base branch")  # A clean merge has no worker change.
     kind = re.fullmatch(r"([a-z]+)(\([\w./-]+\))?!?: \S.*", subject)
@@ -1095,7 +1126,8 @@ def publication_subject(row):
 
 
 def publication_message(row):
-    return publication_subject(row) + "\n\nBead: " + row["id"]
+    video = commit_lines(row)[1]
+    return publication_subject(row) + (f"\n\n{video}" if video else "") + "\n\nBead: " + row["id"]
 
 
 def previous_publication(repo, ident):
@@ -1168,7 +1200,9 @@ def publish(row, repo, root, sha, summary):
                               cwd=root, stdout=subprocess.PIPE, timeout=90, check=True).stdout
         refuse_login({value.encode() for value in login}, [diff], "change")
     title = publication_subject(row)
-    call("git", *NO_HOOKS, "commit", "-m", publication_message(row), cwd=root)
+    # A repair can need only the message line, so its commit may hold no file.
+    empty = ("--allow-empty",) if target and commit_lines(row)[1] else ()
+    call("git", *NO_HOOKS, "commit", *empty, "-m", publication_message(row), cwd=root)
     if target and repair_target(row, repo, before_push=True) is None:
         raise Refusal("Stale PR repair")
     if target:
@@ -1220,8 +1254,8 @@ def recover(row, reason, *, ours=True):
     fresh run. An observed one stays open under needs:host instead, so ops-sync closes
     it on recovery and returns it only for a new failure, never a repeat.
 
-    `ours` means dispatch itself failed, not the worker's verdict: the bead records
-    which dispatch gave up, so a changed dispatch retries it (release_stale)."""
+    `ours` records which dispatch gave up, so a changed dispatch retries it
+    (release_stale). Not at the cycle bound, which a retry would only meet again."""
     note = f"{reason} Check {log_ref(row['id'])}."
     if observed(row):
         mark = ("--set-metadata", f"{PARKED_BY}={VERSION}") if ours else ("--unset-metadata", PARKED_BY)
@@ -1251,11 +1285,16 @@ def blocked(row, note, *, commented=False):
     if not commented:
         call("bdh", "comments", "add", ident, reason)
         save_stuck(ident, note, commented=True)
-    recover(row, reason, ours=False)
+    if observed(row):
+        # One verdict is not the end: the next try reads this reason, up to OBSERVED_LIMIT.
+        call("bdh", "update", ident, "--append-notes", f"{reason} Check {log_ref(ident)}.")
+        call("bdh", "unclaim", ident)
+    else:
+        recover(row, reason)
     pending_stuck(ident).unlink()
 
 
-# The dispatch that parked a bead under needs:host after failing itself. run-latest
+# The dispatch that parked a bead under needs:host once its tries were spent. run-latest
 # runs main's copy of this file each time, so its content names the release.
 PARKED_BY = "host_parked_by"
 # The "v" keeps an all-digit hash from being read back as a number, without any leading zeros.
@@ -1266,7 +1305,7 @@ def release_stale(rows):
     """Return a bead to dispatch once when the dispatch that gave up on it has changed:
     onemore#3460 sat a day under needs:host after dibs#473 fixed the publish failure
     that parked it, because the PR's failure, and so ops-sync's evidence, stayed the same.
-    Labels set at intake or by a worker's verdict carry no mark and stay."""
+    Labels set at intake carry no mark and stay."""
     def stale(row):
         parked = str((row.get("metadata") or {}).get(PARKED_BY) or "")
         return (parked and parked != VERSION and "needs:host" in (row.get("labels") or [])
@@ -1303,8 +1342,8 @@ def finish(row, repo, root, sha, report):
         raise Refusal("Evidence required")
     if result == "stuck":
         return blocked(row, note)
-    if row.get("merge") or changes(root):
-        if "github-pr" in row.get("labels", []) and not row.get("repair"):
+    if row.get("merge") or changes(root) or (row.get("repair") and commit_lines(report)[1]):
+        if "github-pr" in row.get("labels", []) and not (row.get("repair") or row.get("replaces")):
             report["result"] = "stuck"
             return recover(row, "Original PR closed before publication")
         # A failure here is retried like any other: previous_publication finds a push
@@ -1321,11 +1360,13 @@ def finish(row, repo, root, sha, report):
                  "--metadata", json.dumps({"post_merge_checks": checks}))
         number = publish(row, repo, root, sha, note)
         return record_wait(row, repo, number, note)
-    if result == PENDING:
+    if result == PENDING and not observed(row):
         raise Refusal("Post-merge verification requires a change")
     ref = log_ref(ident)
     note = f"No change needed at {sha}: {note} See {ref}."
     if observed(row):
+        if result == PENDING and report.get("checks"):
+            note += f" Left to verify: {json.dumps(report['checks'])}."
         # The next independent observation decides: retire, wait or retry.
         return park(row, "--set-metadata", "awaiting_source=true",
                     "--unset-metadata", "dispatch_owner", "--append-notes", note)
@@ -1417,6 +1458,15 @@ def worker_context(row, repo):
             f"\nMerged PR {listed} in {repo} names this bead in its title. Check it on this checkout first: "
             "if the acceptance criteria are met, report done with that evidence; change code only for "
             "what is still missing.")
+    if row.get("replaces"):
+        row["supervisor"] += (
+            f"\nPR {row['replaces']} is Dependabot's and its branch must not be changed. This checkout is main: make the "
+            "version changes that PR proposes together with whatever they need to pass the checks. Your change opens "
+            "its own PR, and Dependabot closes the old one once main has those versions.")
+    if row.get("last_try"):
+        row["supervisor"] += (
+            "\nEarlier tries at this task ended without a fix, for the reasons in its notes. Find what they missed "
+            "instead of repeating them.")
 
 
 def prepare_merge(row, repo, ident, root, target):
@@ -1512,6 +1562,7 @@ def dispatch(row, default, hub_slug=HUB_SLUG):
             return blocked(row, saved["summary"], commented=saved["commented"])
         metadata = row.get("metadata") or {}
         attempts = int(metadata.get("dispatch_attempts", 0))
+        limit = OBSERVED_LIMIT if observed(row) else LIMIT
         cycles = int(metadata.get("dispatch_cycles", attempts))
         if cycles >= CYCLE_LIMIT:
             return recover(row, f"Dispatch exhausted {cycles} total cycles.", ours=False)
@@ -1531,7 +1582,7 @@ def dispatch(row, default, hub_slug=HUB_SLUG):
                 # next run without spending an attempt, up to a bound.
                 call("bdh", "update", ident, "--set-metadata", f"dispatch_transient={transient + 1}")
                 raise
-            if attempts >= LIMIT:
+            if attempts >= limit:
                 return recover(row, "Cannot verify earlier dispatch publication after attempt limit.")
             # Preserve the retry bound even when a provider fails before checkout.
             call("bdh", "update", ident, *counters, "--append-notes",
@@ -1552,8 +1603,9 @@ def dispatch(row, default, hub_slug=HUB_SLUG):
                 except (ValueError, subprocess.SubprocessError, OSError):
                     return recover(row, f"Could not resume publication of {branch}.")
             return record_wait(row, repo, number, note)
-        if attempts >= LIMIT:
+        if attempts >= limit:
             return recover(row, f"Dispatch exhausted {attempts} attempts.")
+        row["last_try"] = observed(row) and attempts + 1 == limit
         worker_context(row, repo)
         call("bdh", "update", ident, *counters)
         counted = True

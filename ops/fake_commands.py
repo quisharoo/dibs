@@ -1,6 +1,33 @@
 """Script gh and bdh at the command boundary shared by the ops tests."""
 import json
+import os
+import shutil
+import sys
+import tempfile
 from unittest.mock import patch
+
+
+class RealSimulator(BaseException):
+    """Not an Exception, so no handler in the code under test can hide it."""
+
+
+def refuse_simctl(event, args):
+    """hub-9rtx9: a test stood in for the worker account by dropping its sudo, so dispatch's
+    clean-up shut down every simulator on the Mac, other sessions' test runs included.
+    Only a test's own sudo may be handed such a command."""
+    if event != "subprocess.Popen":
+        return
+    _, command, _, env = args
+    command = [command] if isinstance(command, (str, bytes, os.PathLike)) else list(command)
+    if not any(tool in os.fsdecode(word) for word in command for tool in ("xcrun", "simctl")):
+        return
+    sudo = shutil.which("sudo", path=(os.environ if env is None else env).get("PATH"))
+    fake = sudo and os.path.realpath(sudo).startswith(os.path.realpath(tempfile.gettempdir()) + os.sep)
+    if command[0] != "sudo" or not fake:
+        raise RealSimulator(f"A test tried to run {command}")
+
+
+sys.addaudithook(refuse_simctl)
 
 
 class Hub:

@@ -116,10 +116,11 @@ rest:
 - `done` with changes in the checkout: commits them, opens or updates the PR.
 - `done` with none: closes the bead with the evidence. A monitored CI job or PR
   waits for ops-sync to confirm it.
-- `stuck`: dispatch comments with the summary and blocks the bead. Monitored CI
-  and PR beads stay open under `needs:host`. If delivery fails, dispatch keeps
-  the summary locally and retries delivery before starting another worker for
-  that bead. Dispatch never files a human gate.
+- `stuck`: dispatch comments with the summary and blocks the bead. A monitored
+  CI or PR bead goes back for its next try instead, with the reason in its
+  notes. If delivery fails, dispatch keeps the summary locally and retries
+  delivery before starting another worker for that bead. Dispatch never files a
+  human gate.
 
 `ops/dispatch.py` selects the inline dispatch profile for each Codex run. It
 ignores user configuration, disables apps, plugins and automatic MCP
@@ -178,8 +179,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   after asking the configured worker again, until that one answers. Without a
   fallback the run starts no more beads and ends unhealthy. Either way dispatch
   files one task under `notification_target` and closes it when the worker
-  answers. A fallback must enforce the same limits as the worker it replaces.
-  Not used with `container`.
+  answers. A fallback must enforce the same limits as the worker it replaces. It
+  also takes the third and last try at a monitored CI or PR bead first, so a
+  different model looks at what the configured worker could not fix. Not used
+  with `container`.
 - `container` (hub-uzp4x): `{"image", "codex_home", "hosts"?, "docker"?}` runs
   each worker as a Codex agent inside a Docker container instead of Codex's
   Seatbelt over a host worktree. Absent keeps Seatbelt. The container holds a
@@ -228,9 +231,10 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   `needs:media` or `needs:metrics` at intake. These labels restrict execution
   and never grant access. The checkout worker skips unknown needs too, except
   `needs:repo`, which it can meet, and `needs:host` when `host_worker` and
-  `worker_user` are both set. Even then it leaves a monitored bead dispatch gave
-  up on, and one whose PR merged and awaits a live check (`live_check`), to an
-  operator. It also leaves host-health and deploy-lag tasks to the operator
+  `worker_user` are both set. Even then it leaves a monitored bead whose tries
+  are spent until its source fails again, and one whose PR merged and awaits a
+  live check (`live_check`) to an operator. It also leaves host-health and
+  deploy-lag tasks to the operator
   ([host and backup incidents](beads-hub.md#host-and-backup-incidents)). A check
   of how agents behave (a fresh agent, another model, a connector) is
   `needs:agent` and goes to another agent, never to the owner. An authorized
@@ -242,16 +246,25 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   its own incident or decision.
 - Before spending an attempt on a stuck PR, dispatch checks whether it has
   already merged or closed. A worker's `done` without changes on a monitored PR
-  or CI job waits for ops-sync (`awaiting_source`). Fresh failure releases the
-  wait without refunding retries. Missing evidence keeps the task parked. A
-  green PR requires all required results. Merge alone cannot prove deployment.
+  or CI job waits for ops-sync (`awaiting_source`), and so does one that says
+  only verification is left. A later failed run releases the wait without
+  refunding retries. The run the worker already answered doesn't. Missing
+  evidence keeps the task parked. A green PR requires all required results.
+  Merge alone cannot prove deployment.
 - A stuck-PR bead quotes the errors and log tail of every failed job, not only
   the required ones, so a worker sees the failing lane behind a summary check.
 - For a conflicting PR the supervisor merges the PR's base into the worktree
   without committing. The worker resolves the conflicts. Publication commits the
   merge with the base's other changes and rejects leftover markers.
-- Publication uses a conventional single-line subject. A failed hook or push is
-  retried like any other failure; a push that did land is found and reused.
+- A Dependabot PR's branch is never pushed to: `codex-review` passes that
+  author's PRs without a review, so a worker's commit there would merge unread.
+  The worker makes the same version changes from main, with what they need to
+  pass, in a PR of its own. Dependabot closes the old one.
+- Publication uses a conventional single-line subject. The worker may add one
+  more line, `Release video: none, <reason>`, for a repository whose checks read
+  it. On a PR repair that line alone is enough to publish an empty commit. A
+  failed hook or push is retried like any other failure; a push that did land is
+  found and reused.
 - A checkout never outlives its run. Changes that were not published are saved
   as `<bead>.patch` beside the local logs and named in the notes. The next run
   starts clean. Nothing needs inspecting before a retry; to reuse the work, run
@@ -286,11 +299,11 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   goes back for repair.
 - Attempts survive restarts. Two unsuccessful attempts or six total cycles leave
   the bead `blocked` with the reason in its notes, and `dibs moved` counts it as
-  stuck. Setting it to `open` buys a fresh run. A CI or PR bead instead stays
-  open with `needs:host`: ops-sync closes it on recovery and returns it to
-  dispatch only for a new failure. When dispatch itself failed (not the worker's
-  verdict, not the six-cycle bound), the bead records which dispatch gave up,
-  and the first run of a changed dispatch removes `needs:host` and resets its
+  stuck. Setting it to `open` buys a fresh run. A CI or PR bead instead gets
+  three attempts, then stays open with `needs:host`: ops-sync closes it on
+  recovery and returns it to dispatch with new attempts only for a new failure.
+  Except at the six-cycle bound, the bead records which dispatch gave up, and
+  the first run of a changed dispatch removes `needs:host` and resets its
   attempts.
 
 Set `log_archive` in `~/.config/beads-hub/dispatch.json` to
