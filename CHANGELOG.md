@@ -43,8 +43,8 @@ what counts as the public interface.
   is installed. It now runs from the current release, so a copy in
   `~/services/dibs-live` is no longer used.
 - The gateway request log records a caller that left before its reply, as
-  `aborted_ms=`, and names `list_spaces` calls. Rate-limited calls are still not
-  logged.
+  `aborted_ms=`, and names `list_spaces` calls. A rate-limited client gets one
+  line a minute with `status=429` and the limit it met, up to 20 clients.
 
 ### Added
 
