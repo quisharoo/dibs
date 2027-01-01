@@ -63,6 +63,7 @@ class Delivery(unittest.TestCase):
                  ("pull_request", dict(action="opened")),
                  ("pull_request_review", dict(action="submitted")),
                  ("issue_comment", dict(action="created", issue=dict(pull_request=dict(url="x")))),
+                 ("issue_comment", dict(action="edited", issue=dict(pull_request=dict(url="x")))),
                  ("check_suite", dict(action="completed")),
                  ("push", dict(ref="refs/heads/main"))]
         for event, payload in wakes:
@@ -90,13 +91,17 @@ class Delivery(unittest.TestCase):
             self.assertEqual(sync.main(), False)
             command.assert_not_called()  # no Beads listing, no other sources
             heartbeat.assert_not_called()
+            cache = review.call_args_list[0].args[2]
             self.assertEqual([c.args for c in review.call_args_list],
-                             [(repo, True) for repo in CONFIG.get("reviewed_repos", [])])
+                             [(repo, True, {}) for repo in CONFIG.get("reviewed_repos", [])])
+            for call in review.call_args_list:
+                self.assertIs(call.args[2], cache, "Share review evidence within a single landing pass")
             reviewed = CONFIG.get("reviewed_repos", [])
             self.assertEqual([c.args for c in merge.call_args_list],
                              [(repo, True, {7} if repo in reviewed else ()) for repo in CONFIG["pr_repos"]])
             merge.side_effect = RuntimeError("boom")
             self.assertEqual(sync.main(), True)
+            self.assertIsNot(review.call_args_list[-1].args[2], cache, "Refresh review evidence on every pass")
 
     def test_timer_waits_behind_a_webhook_pass_but_not_forever(self):
         # hub-j6gzc: back-to-back --pr-only passes starved the non-blocking timer run.

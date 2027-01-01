@@ -865,6 +865,11 @@ def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def review_states(body):
+    for state in re.findall(r"codex-review-state:v1 (\{.*?\}) -->", body):
+        yield json.loads(state).get("code_review") or {}
+
+
 def review_blockers(repo, number, head, base="main", apply=False):
     """Return blockers and the original SHA when carrying a clean review."""
     comments = command("gh", "api", "--paginate", "--slurp",
@@ -877,9 +882,8 @@ def review_blockers(repo, number, head, base="main", apply=False):
             body = comment.get("body") or ""
             if limit_reply(comment):
                 limit_at = comment["created_at"]
-            for state in re.findall(r"codex-review-state:v1 (\{.*?\}) -->", body):
+            for review in review_states(body):
                 state_at = comment.get("updated_at")
-                review = json.loads(state).get("code_review") or {}
                 receipt = None
             # A requested re-review can post only a receipt, leaving the
             # original state marker pointing to a different commit.
@@ -989,10 +993,46 @@ def unanswered_request(comments, head, refused):
     return latest if latest > refused else None
 
 
-def request_review(repo, number, head, *, limited=False):
+def recent_clean_reviews(repo):
+    """Include PRs already merged between syncs. Never trust a green status alone:
+    a path exemption or a carried review tells us nothing about available credits."""
+    try:
+        comments = command("gh", "api", f"repos/{repo}/issues/comments?sort=updated&direction=desc&per_page=100")
+    except (RuntimeError, subprocess.TimeoutExpired, ValueError) as error:
+        print(f"{repo}: review recovery signal unavailable: {error}", file=sys.stderr)
+        return []
+    clean = []
+    for comment in comments:
+        if (comment.get("user") or {}).get("login") not in CODEX_LOGINS:
+            continue
+        body = comment.get("body") or ""
+        try:
+            if CLEAN_RECEIPT.search(body):
+                at = comment["created_at"]
+            elif any(r.get("status") == "completed" and r.get("has_any_findings") is False
+                     for r in review_states(body)):
+                at = comment["updated_at"]
+            else:
+                continue
+            clean.append((comment["issue_url"].rsplit("/", 1)[-1], timestamp(at)))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return clean
+
+
+def credits_returned(repo, number, refused, cache):
+    for source in REVIEWED_REPOS:
+        if source not in cache:
+            cache[source] = recent_clean_reviews(source)
+        if any(at > refused and (source != repo or other != str(number)) for other, at in cache[source]):
+            return True
+    return False
+
+
+def request_review(repo, number, head, *, limited=False, recovery=None):
     """Ask Codex to review `head`, once: it reviews by itself only when a PR opens.
     While it is out of credits, ask again 3, 6, 12 and then every 24 hours after
-    its last refusal."""
+    its last refusal, or sooner if Codex reviews another PR."""
     marker = REVIEW_REQUEST.format(sha=head)
     pages = command("gh", "api", "--paginate", "--slurp",
                     f"repos/{repo}/issues/{number}/comments?per_page=100")
@@ -1004,7 +1044,9 @@ def request_review(repo, number, head, *, limited=False):
             return
         # The first request after a push is not a retry (onemore#3949).
         retries = sum(LIMIT_RETRY_MARKER in body for body in requests)
-        if datetime.now(timezone.utc) - last < min(REVIEW_RETRY * 2 ** min(retries, 3), REVIEW_RETRY_MAX):
+        delay = min(REVIEW_RETRY * 2 ** min(retries, 3), REVIEW_RETRY_MAX)
+        if datetime.now(timezone.utc) - last < delay and not credits_returned(
+                repo, number, last, recovery if recovery is not None else {}):
             return
         marker += "\n" + LIMIT_RETRY_MARKER
     elif requests:
@@ -1110,7 +1152,7 @@ def only_by(repo, pr, author):
                for commit in commits)
 
 
-def review_status(repo, apply):
+def review_status(repo, apply, recovery=None):
     """Post Codex's verdict on every open PR's head as the required status
     REVIEW_CHECK, so GitHub enforces it on every merge path (one owner).
     Returns the PRs waiting for Codex to have review credits again."""
@@ -1152,7 +1194,7 @@ def review_status(repo, apply):
                     if required_names is None:
                         required_names = required_checks(repo)
                     if settled(repo, pr, required_names):
-                        request_review(repo, pr["number"], sha, limited=limited)
+                        request_review(repo, pr["number"], sha, limited=limited, recovery=recovery)
             pending = stale or (blockers and blockers[0].startswith("Codex review has not finished"))
             verdict = (("pending" if pending else "failure") if blockers else "success",
                        f"#{pr['number']}: {blockers[0]}" if blockers else clear)
@@ -1884,10 +1926,10 @@ def main():
 
 def landing_pass(apply):
     """Review status, then auto-merge, for each configured repository."""
-    errors, out_of_credits = 0, {}
+    errors, out_of_credits, recovery = 0, {}, {}
     for repo in REVIEWED_REPOS:
         try:
-            out_of_credits[repo] = review_status(repo, apply)
+            out_of_credits[repo] = review_status(repo, apply, recovery)
         except Exception as error:
             errors += 1
             print(f"{repo} {REVIEW_CHECK}: {type(error).__name__}: {error}", file=sys.stderr)
