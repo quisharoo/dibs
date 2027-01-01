@@ -95,3 +95,64 @@ test('a caller that leaves before the reply is logged as aborted, once', async (
   assert.match(lines[0], /path=\/stuck status=none aborted_ms=\d+\.\d\d$/);
   assert.equal(lines[1], 'request method=GET path=/quick status=204');
 });
+
+test('rate-limit refusals are logged once per client and bounded in a flood (hub-gief4)', async (t) => {
+  const { createGatewayApp, createGatewayServer } = await import('./http.js');
+  /** @type {string[]} */
+  const lines = [];
+  t.mock.method(console, 'info', (/** @type {unknown[]} */ ...args) => {
+    lines.push(format(...args));
+  });
+  /** @param {Parameters<typeof createGatewayApp>[0]} limits */
+  const start = async (limits) => {
+    const app = createGatewayApp(limits);
+    app.use((_request, response) => response.sendStatus(204));
+    const server = createGatewayServer(app).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const address = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    return async (
+      /** @type {string} */ token,
+      path = '/context?code=private'
+    ) => {
+      const reply = await fetch(`http://127.0.0.1:${address.port}${path}`, {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      await reply.text();
+      return reply.status;
+    };
+  };
+  const refusals = () => lines.filter((line) => line.includes('status=429'));
+
+  // The refusals start well after the window's origin and still log once each.
+  let now = performance.now() + 1e6;
+  t.mock.method(performance, 'now', () => now);
+  const one = await start({ client_rate: 1 });
+  assert.equal(await one('secret-a'), 204);
+  for (let i = 0; i < 3; i++) assert.equal(await one('secret-a'), 429);
+  assert.deepEqual(refusals(), [
+    'request method=GET path=/context status=429 reason=client_rate'
+  ]);
+  now += 60001;
+  assert.equal(await one('secret-a'), 204);
+  assert.equal(await one('secret-a'), 429);
+  assert.equal(refusals().length, 2, 'a new window logs again');
+  assert.doesNotMatch(lines.join('\n'), /secret|private|127\.0\.0\.1|token/);
+
+  lines.length = 0;
+  const flood = await start({ listener_rate: 1 });
+  await flood('first');
+  for (let i = 0; i < 30; i++) assert.equal(await flood('client-' + i), 429);
+  assert.equal(refusals().length, 20);
+  assert(refusals().every((line) => line.endsWith('reason=listener_rate')));
+
+  lines.length = 0;
+  const enroll = await start({});
+  for (let i = 0; i < 10; i++) await enroll('joiner', '/enroll');
+  assert.equal(await enroll('joiner', '/enroll'), 429);
+  assert.deepEqual(refusals(), [
+    'request method=GET path=/enroll status=429 reason=enrollment_rate'
+  ]);
+});

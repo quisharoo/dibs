@@ -8,6 +8,8 @@ import { SocketAddress, isIP } from 'node:net';
 export const LOOPBACK = '127.0.0.1';
 const MAX_BODY = 65536;
 const WINDOW = 60000;
+/** Rate-limit log lines per listener and window, so a flood stays readable. */
+const REFUSAL_LINES = 20;
 
 /**
  * Connections accepted by a listener whose only peer is a front door that
@@ -118,6 +120,9 @@ export function createGatewayApp({
   const enrollments = [];
   /** @type {Map<string, number>} */
   const counts = new Map();
+  /** Clients whose refusal is already logged in this window. @type {Set<string>} */
+  const refused = new Set();
+  let refusedSince = 0;
   app.use((request, response, next) => {
     // On a listener without a front door every client shares the loopback
     // peer, so a bearer token tells machines apart for the client budget.
@@ -145,13 +150,31 @@ export function createGatewayApp({
     while (enrollments.length && enrollments[0].at <= now - WINDOW)
       enrollments.shift();
     const count = counts.get(address) ?? 0;
-    if (
-      count >= client_rate ||
-      requests.length >= listener_rate ||
-      (enrolling &&
-        (enrollments.length >= 300 ||
-          enrollments.filter((e) => e.address === address).length >= 10))
-    ) {
+    const limit =
+      count >= client_rate
+        ? 'client_rate'
+        : requests.length >= listener_rate
+          ? 'listener_rate'
+          : enrolling &&
+              (enrollments.length >= 300 ||
+                enrollments.filter((e) => e.address === address).length >= 10)
+            ? 'enrollment_rate'
+            : undefined;
+    if (limit) {
+      if (now - refusedSince >= WINDOW) {
+        refused.clear();
+        refusedSince = now;
+      }
+      // Once per client and window, without naming the client (hub-gief4).
+      if (refused.size < REFUSAL_LINES && !refused.has(address)) {
+        refused.add(address);
+        console.info(
+          'request method=%s path=%s status=429 reason=%s',
+          request.method,
+          logSafe(request.path),
+          limit
+        );
+      }
       response
         .set({ 'Retry-After': '60', Connection: 'close' })
         .status(429)
