@@ -59,6 +59,10 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
 - Codex is the only automated reviewer, including for Codex-written PRs in
   review scope. Same-vendor review is accepted; there is no second-vendor status
   (hub-3igp9).
+- A PR by an author in `review_exempt_authors` (Dependabot) needs no Codex
+  review only while every commit on it is that author's, made and signed by
+  GitHub. Any other commit, a merge of the base branch included, needs a review
+  of the head, which ops-sync requests (hub-u6rm2).
 - Exception: work dispatched from text outsiders can write (Sentry, Better
   Stack), or by a machine in the policy's `dispatch_review_actors`, opens a
   draft PR, which never merges itself, so the owner reads it before it lands.

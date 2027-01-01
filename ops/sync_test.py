@@ -40,6 +40,12 @@ def check(name, conclusion, status="COMPLETED"):
     return {"name": name, "status": status, "conclusion": conclusion}
 
 
+def bot_commit(sha):
+    """A commit as GitHub reports Dependabot's: made and signed by GitHub for the bot."""
+    return {"sha": sha, "parents": [{}], "author": {"login": "dependabot[bot]"}, "committer": {"login": "web-flow"},
+            "commit": {"verification": {"verified": True, "reason": "valid"}}}
+
+
 def first_seen(age=timedelta(hours=1)):
     """ops-sync's own status on a head, first posted `age` ago."""
     return {"context": "codex-review", "state": "pending", "description": "",
@@ -596,6 +602,8 @@ class AutoMerge(unittest.TestCase):
                     raise RuntimeError("gh api exited 1")  # no such file
                 self.assertIn("?ref=base-sha", path)
                 return scope
+            if "/pulls/" in path and "/commits?" in path:
+                return next(p.get("commits", []) for p in prs if f"/pulls/{p['number']}/" in path)
             if "/commits/" in path and not parse:
                 self.assertIn("Accept: application/vnd.github.diff", args)
                 return patches[path.rsplit("/", 1)[1]]
@@ -1195,7 +1203,7 @@ class AutoMerge(unittest.TestCase):
         self.assertEqual([(w["state"], w["target_url"][-1]) for w in writes], [("failure", "7")])
 
     def test_exempt_authors_pass_and_unchanged_statuses_are_not_reposted(self):
-        bump = {"number": 8, "headRefOid": "def", "author": {"login": "app/dependabot"}}
+        bump = {"number": 8, "headRefOid": "def", "author": {"login": "app/dependabot"}, "commits": [bot_commit("def")]}
         seen, writes, armed, arm = self.gh([bump], review=None)
         sync.review_status("o/r", True)
         self.assertEqual(writes[0]["state"], "success")
@@ -1203,6 +1211,43 @@ class AutoMerge(unittest.TestCase):
             {"context": "codex-review", "state": "success", "description": writes[0]["description"]}])
         sync.review_status("o/r", True)
         self.assertEqual(writes, [])
+
+
+    def test_an_exempt_author_is_exempt_only_while_github_vouches_for_every_commit(self):
+        # hub-u6rm2: an agent's commit on Dependabot PR dibs#569 merged without a review.
+        ours, good = bot_commit("abc"), bot_commit("first")
+        someone = {"login": "Quisharoo"}
+        for name, commits, verdict in [
+                ("Dependabot's own", [good, ours], "success"),
+                ("an agent's commit", [good, dict(ours, author=someone, committer=someone)], "pending"),
+                ("an agent's commit below Dependabot's", [dict(good, author=someone, committer=someone), ours], "pending"),
+                ("a forged author, signed by its pusher", [good, dict(ours, committer=someone)], "pending"),
+                ("a forged author and committer", [dict(ours, commit={"verification": {"verified": False}})], "pending"),
+                ("no verification", [dict(ours, commit={})], "pending"),
+                ("an account GitHub does not know", [dict(ours, author=None)], "pending"),
+                ("a merge", [good, dict(ours, parents=[{}, {}])], "pending"),
+                ("a list that stops before the head", [good], "pending"),
+                ("a list that may be cut", [good] * 99 + [ours], "pending"),
+                ("no list", [], "pending")]:
+            with self.subTest(name):
+                bump = pr(number=8, headRefOid="abc", author={"login": "app/dependabot"}, commits=commits)
+                _, writes, _, _ = self.gh([bump], review=None, posted=[first_seen()])
+                sync.review_status("o/r", True)
+                self.assertEqual([w["state"] for w in writes if "state" in w], [verdict])
+                # Codex never reviews this author unasked, so a pending head would wait forever.
+                self.assertEqual(len([w for w in writes if w.get("body", "").startswith("@codex review")]),
+                                 0 if verdict == "success" else 1)
+                _, writes, _, _ = self.gh([bump], review=None, posted=[first_seen()], asked=["abc"])
+                sync.review_status("o/r", True)
+                self.assertFalse([w for w in writes if "body" in w], "asked once per head")
+
+    def test_codex_clears_a_dependabot_pr_someone_else_committed_to(self):
+        bump = pr(number=8, headRefOid="abc", author={"login": "app/dependabot"},
+                  commits=[dict(bot_commit("abc"), author={"login": "Quisharoo"})])
+        _, writes, _, _ = self.gh([bump], review="completed", reviewed="abc")
+        sync.review_status("o/r", True)
+        self.assertEqual([w["state"] for w in writes], ["success"])
+        self.assertNotIn("does not review", writes[0]["description"])
 
 
 class Reconcile(unittest.TestCase):
