@@ -63,6 +63,7 @@ test('a request carries only what the owner needs to act on it', () => {
     kind: 'task',
     work: 'Set up the app',
     when: 'Laptop',
+    due: 'Due 8 January',
     why: null,
     steps: ['Open it.'],
     done: 'You are in.',
@@ -79,4 +80,26 @@ test('a request carries only what the owner needs to act on it', () => {
     privateEvent('snapshot', { beads: [], requests: [raw] }).requests,
     [asked]
   );
+});
+test('a failure carries its plain words and none of the text behind them', () => {
+  const fault = { title: 'Nightly', what: 'It broke.', job: 'test' };
+  const bead = {
+    id: 'a',
+    lane: 'open',
+    failing: true,
+    asks: [],
+    problem: 'workflow:o/app:nightly',
+    fault: { ...fault, log: 'private' },
+    fix: '12',
+    until: 5,
+    metadata: { secret: 'private' },
+    external_ref: 'private'
+  };
+  const [sent] = privateEvent('delta', { changed: [bead], gone: [] }).changed;
+  assert.deepEqual(sent.fault, fault);
+  assert.deepEqual(
+    [sent.problem, sent.fix, sent.until],
+    [bead.problem, '12', 5]
+  );
+  assert.ok(!JSON.stringify(sent).includes('private'));
 });

@@ -540,7 +540,7 @@
 /* What needs the owner. The most prominent thing on the page. */
 #dibs-coast .needs {
   position: absolute;
-  z-index: 1;
+  z-index: 2; /* Above the boats, which a short screen puts behind it. */
   left: max(4.2%, env(safe-area-inset-left));
   top: calc(max(6.5%, env(safe-area-inset-top) + 10px) + 46px);
   width: min(430px, 91.6%);
@@ -637,6 +637,14 @@
   color: #c1d6eb;
   font-size: 14px;
 }
+#dibs-coast .entries small.what {
+  color: #d3e0ee;
+  font-size: 14px;
+}
+#dibs-coast .entries small.after {
+  color: #ffdfaf;
+  font-size: 13px;
+}
 #dibs-coast .entries .step {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -704,5 +712,10 @@
 @media (max-height: 560px) {
   #dibs-coast .needs {
     top: calc(max(6.5%, env(safe-area-inset-top) + 10px) + 32px);
+  }
+  #dibs-coast .needs .when {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

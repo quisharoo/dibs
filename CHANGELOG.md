@@ -16,8 +16,12 @@ what counts as the public interface.
 - Harbour leads with what needs you. Every open request shows the time it takes,
   its next step and the link that answers it, including requests on tasks nobody
   has claimed. Boats that need you are large and named by task, and the rest are
-  small. Failures are one life ring with a count, and each says whether an agent
-  has it, tried it, or it is parked or blocked.
+  small. Requests are in order of urgency: due within a week, then priority,
+  then the longest wait.
+- Harbour shows failures as one life ring that says whether agents are fixing
+  them and whether you have anything to do. Tasks that report the same workflow
+  or PR count as one problem. Each problem says in plain words what is failing
+  and what happens next.
 - A failed CI job or PR that dispatch watches gets three tries instead of two,
   and a `stuck` report no longer ends them. The last try goes to
   `fallback_worker` or `host_fallback_worker` when set. A new failure brings new

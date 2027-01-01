@@ -12,11 +12,17 @@ Open http://localhost:4747. Needs Node 22+ and a working `dibs` CLI. Set `GITHUB
 
 Open [Harbour locally](http://127.0.0.1:4747/harbour.html). It leads with what needs you: every open request, with the time it takes and the first step when recorded. Select one for all its steps and the link that answers it. Requests written as plain text show only their title and that link.
 
+The most urgent request comes first: overdue or due within a week by date, then by priority, then the longest wait. A request takes the earliest date and the highest priority of itself and the open tasks it blocks. Every request starts at P2, so its own priority counts only if someone raised it to P0 or P1.
+
 Each boat is claimed work, with one sail colour per repo. A large lit boat, named by its task, needs your answer. The rest stay small; hover over or select one for its details. Select a star for a task closed in the last day. The totals open the same tasks as lists. The lighthouse opens the owner page. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
 
 ### Failures
 
-One red life ring counts the open tasks that report something failing. It pulses only when one needs you. Select it for the list, which says how far each one got: with an agent, tried, parked, blocked or not started. Each entry opens what failed, the error and a link to the source. It reads what dispatch recorded and never predicts what dispatch does next.
+One red life ring counts the problems that open tasks report. A workflow in one repo is one problem and so is a PR, however many tasks report it. Only the recorded external reference decides that, never similar wording.
+
+The ring says agents are fixing a problem only when one has it, or when it comes back by itself: for another try, or for ops-sync to check again. It counts the rest as needing an agent, and a task put off to a date as postponed. "Nothing for you to do" means that no failure has an open request for you. The ring pulses only when one does. When Dibs is offline or the checks have stopped, it says so and claims nothing about now.
+
+Select the ring for the list. Each entry says what is failing and what happens next, from recorded facts only, so some say that no cause is recorded. It opens the error and a link to the source, or first the tasks that report it when there are several. Harbour never predicts whether dispatch will take a new task. It reads what the failures say in one call, and only when one of them changes.
 
 Harbour runs no checks. It shows the tasks that ops-sync and the other hub jobs already file for the workflows, pull requests, monitors and hosts [you tell them to watch](../docs/beads-hub.md#where-the-watch-list-lives). Anything outside that list can fail without one showing. To add your own monitor, have it file a task with an external reference such as `pager:123` and set `HARBOUR_FAILURES=pager`. Separate several with commas.
 

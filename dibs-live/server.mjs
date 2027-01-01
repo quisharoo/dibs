@@ -6,10 +6,17 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
-import { careOf, failure, isFailure } from './failures.mjs';
+import {
+  careOf,
+  failure,
+  fixOf,
+  isFailure,
+  plainly,
+  problemOf
+} from './failures.mjs';
 import { allowed, privateEvent, visible } from './harbour.mjs';
 import { latestNote, progress } from './progress.mjs';
-import { request } from './requests.mjs';
+import { byUrgency, request } from './requests.mjs';
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DIBS = process.env.DIBS_BIN ?? 'dibs';
@@ -56,6 +63,8 @@ let link = { ok: false, error: 'connecting', at: null };
 let ownerPage = null;
 let requests = [];
 let gates = { key: '', byId: new Map() };
+/** What each open failure says, by id, with the revision it was read at. */
+let faults = new Map();
 let askedOwner = 0;
 let lastFull = 0;
 let lastDelta = 0;
@@ -120,7 +129,11 @@ function normalise(issue, activity) {
           held: lane === 'working' && !expired,
           blocked: lane === 'blocked'
         })
-      : null
+      : null,
+    problem: failing ? problemOf(issue) : null,
+    fault: (failing && faults.get(id)?.fault) || null,
+    fix: failing ? fixOf(issue.metadata) : null,
+    until: failing && issue.defer_until ? Date.parse(issue.defer_until) : null
   };
 }
 
@@ -167,6 +180,30 @@ async function readGates(items) {
   }
 }
 
+/**
+ * The brief feed also leaves out what a failure says. Read the changed ones in
+ * one call, and only when one changed. If that fails, the next poll retries.
+ */
+async function readFaults() {
+  const open = [...raw.values()].filter((issue) => isFailure(issue, EXTRA));
+  const stale = open.filter(
+    (issue) => faults.get(issue.id)?.at !== issue.updated_at
+  );
+  const kept = new Map(
+    open.flatMap(({ id }) => (faults.has(id) ? [[id, faults.get(id)]] : []))
+  );
+  if (stale.length)
+    try {
+      const tasks = await json('show', ...stale.map(({ id }) => id));
+      const at = new Map(stale.map((issue) => [issue.id, issue.updated_at]));
+      for (const task of tasks)
+        kept.set(task.id, { at: at.get(task.id), fault: plainly(task) });
+    } catch {
+      // Keep the last text.
+    }
+  faults = kept;
+}
+
 async function poll() {
   const full = Date.now() - lastFull > RESYNC;
   const started = Date.now();
@@ -188,8 +225,9 @@ async function poll() {
   lastDelta = started;
   if (full) lastFull = started;
 
-  await readGates(act.inbox.items);
-  const asked = act.inbox.items.map((i) =>
+  await Promise.all([readGates(act.inbox.items), readFaults()]);
+  const inbox = byUrgency(act.inbox.items, raw);
+  const asked = inbox.map((i) =>
     request(i, gates.byId.get(i.id), raw.get(i.blocks)?.title)
   );
   const news = JSON.stringify(asked) !== JSON.stringify(requests);
@@ -201,7 +239,7 @@ async function poll() {
     ),
     expired: new Set(act.work.expired.map((c) => c.id)),
     blocked: new Set(act.work.blocked.map((b) => b.id)),
-    asks: Map.groupBy(act.inbox.items, (i) => i.blocks ?? i.id)
+    asks: Map.groupBy(inbox, (i) => i.blocks ?? i.id)
   };
   const next = new Map();
   for (const issue of raw.values()) {
