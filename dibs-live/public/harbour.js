@@ -1,12 +1,6 @@
-import {
-  boatCard,
-  crew,
-  isFailing,
-  isLive,
-  needsYou,
-  requestRow
-} from './boat.js';
+import { boatCard, isFailing, isLive, needsYou, requestRow } from './boat.js';
 import { placeFleet } from './fleet.js';
+import { crew, problemsOf, ringText } from './problems.js';
 import { statusLine } from './status.js';
 import { connect, world } from './world.js';
 
@@ -672,9 +666,7 @@ function paintHarbour(root, card) {
     // Announce a change in what needs you or is failing, not each check time.
     const spoken = [
       data.asks.length && data.asks.length + ' need you',
-      data.failing.length
-        ? data.failing.length + ' failing'
-        : data.clock.text.split(' · ')[0],
+      data.ring ? data.ring.main : data.clock.text.split(' · ')[0],
       data.failing.length && data.clock.tone === 'warning' && 'checks stopped'
     ]
       .filter(Boolean)
@@ -705,14 +697,10 @@ function paintHarbour(root, card) {
     );
     boats = data.current;
     failing = data.failing;
-    const waiting = failing.filter(needsYou).length,
-      held = failing.filter((b) => b.care === 'agent').length;
-    ring.hidden = !failing.length;
-    ring.querySelector('span').textContent = failing.length + ' failing';
-    ring.querySelector('small').textContent = waiting
-      ? waiting + (waiting === 1 ? ' needs you' : ' need you')
-      : (held ? held + ' with an agent · none' : 'None') + ' waiting on you';
-    ring.classList.toggle('asking', waiting > 0);
+    ring.hidden = !data.ring;
+    ring.querySelector('span').textContent = data.ring?.main ?? '';
+    ring.querySelector('small').textContent = data.ring?.small ?? '';
+    ring.classList.toggle('asking', failing.some(needsYou));
     showAsks();
     card.needsLayout = true;
     stars = data.closed
@@ -872,9 +860,14 @@ function refresh() {
     },
     time
   );
+  const ring = ringText(problemsOf(failing), {
+    fresh,
+    checks: world.link.checks
+  });
   update({
     current,
     failing,
+    ring,
     closed,
     asks,
     owner,
@@ -890,7 +883,8 @@ function refresh() {
       '/',
       ...closed.map((x) => x.id + x.title),
       '/',
-      ...failing.map((x) => x.id + x.title + x.care + x.who + needsYou(x))
+      JSON.stringify(ring),
+      ...failing.map((x) => x.id + needsYou(x))
     ].join('|')
   });
   card.refresh(fresh);

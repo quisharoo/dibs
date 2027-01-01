@@ -1,38 +1,13 @@
 // Only the selected task reads its existing notes and PR.
+import { crew, leadText, nextFor, problemsOf } from './problems.js';
 
-// What careOf() in failures.mjs found: on one task, then in a count of them.
-const CARE = {
-  you: [() => 'Needs your answer', 'waiting on you'],
-  agent: [(who) => crew(who) + ' is on it', 'with an agent'],
-  waiting: [
-    () => 'Worked on, waiting for the result',
-    'worked on, waiting for the result'
-  ],
-  tried: [() => 'Agent tried, not fixed yet', 'tried, not fixed yet'],
-  gaveup: [() => 'Agent tried, then parked', 'tried, then parked'],
-  parked: [() => 'Parked, no agent on it', 'parked'],
-  blocked: [() => 'Blocked, no agent on it', 'blocked'],
-  nobody: [() => 'No agent on it yet', 'not started']
-};
 export const isLive = (b, now = Date.now()) =>
   b.lane === 'working' && !b.expired && b.lease > now;
 // A failure someone is fixing stays a life ring, so it never shows twice.
 export const isFailing = (b) => !!b.failing && b.lane !== 'done';
 export const needsYou = (b) => b.lane !== 'done' && b.asks.length > 0;
-const care = (b) => (CARE[b.care] ?? CARE.nobody)[0](b.who);
-
-/** How far all the failures got, such as "2 with an agent · 9 tried, then parked". */
-function tally(failing) {
-  return Object.entries(CARE)
-    .map(([key, [, text]]) => [
-      failing.filter((b) => (b.care in CARE ? b.care : 'nobody') === key)
-        .length,
-      text
-    ])
-    .filter(([n]) => n)
-    .map(([n, text]) => n + ' ' + text)
-    .join(' · ');
-}
+/** One task on its own, in the words the failures list uses. */
+const alone = (b) => problemsOf([b])[0];
 
 /** The first thing to do about a request, in one line. */
 export const nextStep = (r) =>
@@ -63,10 +38,11 @@ export function requestRow(r, open) {
     step = document.createElement('small');
   row.type = 'button';
   row.textContent = r.title;
-  if (r.when) {
+  const time = [r.due, r.when].filter(Boolean).join(' · ');
+  if (time) {
     const when = document.createElement('small');
     when.className = 'when';
-    when.textContent = r.when;
+    when.textContent = time;
     row.append(when);
   }
   step.className = 'step';
@@ -74,13 +50,6 @@ export function requestRow(r, open) {
   row.append(step);
   row.onclick = open;
   return row;
-}
-
-export function crew(who) {
-  const [host, agent] = (who || '').split('/');
-  const name =
-    { codex: 'Codex', claude: 'Claude', dispatch: 'Dispatch' }[agent] || agent;
-  return [name, host].filter(Boolean).join(' · ') || 'Claimed in Dibs';
 }
 
 function ago(when) {
@@ -149,7 +118,7 @@ export function boatCard(root, world) {
     lastRead = 0,
     fresh = false,
     message = '',
-    asked = null;
+    shown = null;
   const card = {
     get selected() {
       return selected;
@@ -168,7 +137,7 @@ export function boatCard(root, world) {
   find('.more').onclick = () => showLog('requests');
   find('.how').onclick = () =>
     showRequest(world.beads.get(selected)?.asks[0]?.id);
-  log.addEventListener('close', () => (asked = null));
+  log.addEventListener('close', () => (shown = null));
   log.querySelector('button').onclick = () => log.close();
   log.onclick = (ev) => {
     if (ev.target === log) log.close();
@@ -212,12 +181,13 @@ export function boatCard(root, world) {
       (b.lane === 'done'
         ? 'Closed ' + ago(b.closed)
         : isFailing(b)
-          ? care(b)
+          ? 'Failing'
           : crew(b.who)) +
         ' · ' +
         b.id
     );
     add('h3', b.title);
+    if (isFailing(b)) add('p', nextFor(alone(b), health()));
     const reading = add('p', 'Loading task');
     reading.className = 'loading';
     reading.setAttribute('role', 'status');
@@ -249,17 +219,22 @@ export function boatCard(root, world) {
     if (log.open && page.isConnected)
       reveal(entries, () => reading.replaceWith(copy), copy);
   }
+  const health = () => ({ fresh, checks: world.link.checks });
   const answerAt = (id) =>
     world.ownerPage?.startsWith('https://')
       ? world.ownerPage + '#' + encodeURIComponent(id)
       : null;
+  /** What the dialog shows, so that it can be drawn again when that changes. */
+  function show(key, draw) {
+    shown = { key, draw, was: key() };
+  }
   function present() {
     entries.scrollTop = 0;
     if (!log.open) log.showModal();
   }
   function listRequests() {
     const { requests } = world;
-    asked = { key: JSON.stringify(requests) };
+    show(() => JSON.stringify(world.requests), listRequests);
     find('#log-title').textContent = 'Needs you';
     entries.replaceChildren(
       ...requests.map((r) =>
@@ -281,7 +256,10 @@ export function boatCard(root, world) {
   function showRequest(id, listed = false) {
     const r = world.requests.find((x) => x.id === id);
     if (selected) close(false);
-    asked = { key: JSON.stringify(r), id, listed };
+    show(
+      () => JSON.stringify(world.requests.find((x) => x.id === id)),
+      () => showRequest(id, listed)
+    );
     find('#log-title').textContent =
       r?.kind === 'task' ? 'Task for you' : 'Decision for you';
     const page = document.createElement('article');
@@ -306,7 +284,8 @@ export function boatCard(root, world) {
       add('p', 'This request is answered or withdrawn.');
       return present();
     }
-    if (r.when) add('small', linked(r.when)).className = 'when';
+    const time = [r.due, r.when].filter(Boolean).join(' · ');
+    if (time) add('small', linked(time)).className = 'when';
     add('h3', r.title);
     if (r.why) add('p', linked(r.why));
     if (r.steps.length) {
@@ -345,24 +324,119 @@ export function boatCard(root, world) {
     } else add('p', 'Answer it on the Dibs owner page.');
     present();
   }
-  /** Follow an answer given elsewhere while the dialog is open. */
-  function followRequests() {
-    if (!asked || !log.open) return;
-    const now = asked.id
-      ? world.requests.find((r) => r.id === asked.id)
-      : world.requests;
-    if (JSON.stringify(now) === asked.key) return;
-    const inside = entries.contains(document.activeElement);
-    if (asked.id) showRequest(asked.id, asked.listed);
-    else listRequests();
-    if (inside)
+  const failures = () => [...world.beads.values()].filter(isFailing);
+  // Redraw on any change to what these pages say, including the checks stopping.
+  const told = (problems) =>
+    JSON.stringify([
+      leadText(problems, health()),
+      problems.map((p) => [
+        p.title,
+        p.what,
+        nextFor(p, health()),
+        p.tasks.map((b) => [b.id, b.title])
+      ])
+    ]);
+  function text(tag, content, className = '') {
+    const el = document.createElement(tag);
+    el.textContent = content;
+    el.className = className;
+    return el;
+  }
+  function listProblems() {
+    show(() => told(problemsOf(failures())), listProblems);
+    const problems = problemsOf(failures());
+    find('#log-title').textContent =
+      'Failing now' + (problems.length ? ' · ' + problems.length : '');
+    entries.replaceChildren(
+      text('p', leadText(problems, health()), 'lead'),
+      ...problems.map((p) => {
+        const row = text('button', p.title);
+        row.append(
+          text('small', p.what, 'what'),
+          text('small', nextFor(p, health()), 'after')
+        );
+        row.onclick = () => {
+          if (p.tasks.length > 1) {
+            showProblem(p.key);
+            entries.querySelector('.back').focus();
+            return;
+          }
+          log.close();
+          open(p.tasks[0].id);
+        };
+        return row;
+      })
+    );
+    present();
+  }
+  /** One problem that several tasks report, with a way into each of them. */
+  function showProblem(key) {
+    const current = () => problemsOf(failures()).filter((p) => p.key === key);
+    show(
+      () => told(current()),
+      () => showProblem(key)
+    );
+    const [p] = current();
+    find('#log-title').textContent = 'Failing now';
+    const back = text('button', 'All failures', 'back');
+    back.onclick = () => {
+      listProblems();
+      (entries.querySelector('button') ?? log.querySelector('button')).focus();
+    };
+    const page = document.createElement('article');
+    page.append(back);
+    entries.replaceChildren(page);
+    if (!p) page.append(text('p', 'This is no longer failing.'));
+    else {
+      page.append(
+        text('h3', p.title),
+        text('p', p.what),
+        text('p', nextFor(p, health())),
+        text(
+          'h4',
+          `Reported by ${p.tasks.length} task${p.tasks.length > 1 ? 's' : ''}`
+        )
+      );
+      entries.append(
+        ...p.tasks.map((b) => {
+          const row = text('button', b.title);
+          const one = alone(b);
+          row.append(
+            text('small', one.what, 'what'),
+            text('small', nextFor(one, health()), 'after')
+          );
+          row.onclick = () => {
+            log.close();
+            open(b.id);
+          };
+          return row;
+        })
+      );
+    }
+    present();
+  }
+  /** Follow a change made elsewhere while the dialog is open. */
+  function follow() {
+    if (!shown || !log.open || shown.key() === shown.was) return;
+    const controls = () => [...entries.querySelectorAll('button, a')];
+    const at = controls().indexOf(document.activeElement);
+    const top = entries.scrollTop;
+    shown.draw();
+    entries.scrollTop = top;
+    if (at >= 0)
       (
-        entries.querySelector('button, a') ?? log.querySelector('button')
-      ).focus();
+        controls()[at] ??
+        controls().at(-1) ??
+        log.querySelector('button')
+      ).focus({
+        preventScroll: true
+      });
   }
   function showLog(kind) {
     if (selected) close(false);
+    shown = null;
     if (kind === 'requests') return listRequests();
+    if (kind === 'failing') return listProblems();
     const now = Date.now();
     const [title, keep, when, note] = {
       closed: [
@@ -376,8 +450,7 @@ export function boatCard(root, world) {
         (b) => isLive(b, now) && !isFailing(b),
         (b) => b.started,
         (b) => (needsYou(b) ? 'Needs your answer · ' : '') + crew(b.who)
-      ],
-      failing: ['Failing now', isFailing, (b) => b.created, care]
+      ]
     }[kind];
     const items = [...world.beads.values()].filter(keep);
     items.sort((a, b) => needsYou(b) - needsYou(a) || when(b) - when(a));
@@ -396,12 +469,6 @@ export function boatCard(root, world) {
         return row;
       })
     );
-    if (kind === 'failing') {
-      const lead = document.createElement('p');
-      lead.className = 'lead';
-      lead.textContent = tally(items) + '.';
-      entries.prepend(lead);
-    }
     present();
   }
 
@@ -520,16 +587,27 @@ export function boatCard(root, world) {
     panel.classList.toggle('initial', loading);
     note.classList.toggle('loading', loading);
     find('.crew').textContent = 'Failing · ' + bead.repo;
-    find('#boat-title').textContent = bead.title;
+    const problem = alone(bead);
+    find('#boat-title').textContent = problem.title;
     pull.hidden = true;
     for (const section of ['.checks', '.files']) find(section).hidden = true;
-    const lines = loading ? ['Loading details'] : [message, reason, error];
-    note.textContent = lines.filter(Boolean).join('\n');
+    const lines = loading
+      ? ['Loading details']
+      : [
+          message,
+          bead.fault && problem.what,
+          // The plain line already says all of a job's or a PR's reason.
+          bead.fault && /^(workflow|pr):/.test(problem.key) ? '' : reason,
+          error,
+          'Task: ' + bead.title
+        ];
+    note.textContent = [...new Set(lines.filter(Boolean))].join('\n');
     note.hidden = !note.textContent;
     step.hidden = false;
-    find('.next b').textContent = care(bead);
+    const next = nextFor(problem, health());
+    find('.next b').textContent = 'Next:';
+    find('.next span').textContent = next.slice('Next: '.length);
     const ask = fresh && bead.asks[0];
-    find('.next span').textContent = ask?.headline || '';
     offerAnswer(ask);
     source.hidden = !link;
     if (link) {
@@ -630,7 +708,7 @@ export function boatCard(root, world) {
 
   function refresh(live) {
     fresh = live;
-    followRequests();
+    follow();
     if (!selected) return;
     const b = world.beads.get(selected);
     if (

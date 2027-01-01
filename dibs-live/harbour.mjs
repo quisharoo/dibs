@@ -32,7 +32,11 @@ function card({
   lease,
   expired,
   failing,
-  care
+  problem,
+  care,
+  fault,
+  fix,
+  until
 }) {
   return {
     id,
@@ -49,18 +53,23 @@ function card({
     lease,
     expired,
     failing,
-    care
+    problem,
+    care,
+    fault: fault && { title: fault.title, what: fault.what, job: fault.job },
+    fix,
+    until
   };
 }
 
 /** Open requests are for the owner, the only person this feed admits. */
-function ask({ id, title, kind, work, when, why, steps, done, options }) {
+function ask({ id, title, kind, work, when, due, why, steps, done, options }) {
   return {
     id,
     title,
     kind,
     work,
     when,
+    due,
     why,
     steps,
     done,

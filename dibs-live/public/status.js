@@ -1,6 +1,7 @@
 // The line beside the name. It may say nothing is failing only while the
 // failure checks are known to be running.
 const STALE = 30 * 60_000; // a ten-minute timer, with room for two late runs
+export const checksStopped = (checks, now = Date.now()) => now - checks > STALE;
 
 /**
  * @param {{fresh:boolean, connecting:boolean, at:number|null, checks:number|null|undefined, failing:number}} state
@@ -22,7 +23,7 @@ export function statusLine(
           : 'Waiting for Dibs',
       tone: 'quiet'
     };
-  if (checks && now - checks > STALE)
+  if (checks && checksStopped(checks, now))
     return {
       text: 'Failure checks stopped · ' + time(checks),
       tone: 'warning'

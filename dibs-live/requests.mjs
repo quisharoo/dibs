@@ -1,3 +1,5 @@
+import { rankRequests } from '../hub/request-urgency.js';
+
 // What each open request asks the owner to do. The hub checks and owns the
 // format (hub/human-gate.js). Older and plain-text requests exist, so this reads
 // what it can for display and leaves out the rest. The title is the hub's own.
@@ -20,11 +22,52 @@ function fields(description) {
 }
 
 /**
- * @param {{id:string, headline:string}} item - From the hub's activity inbox.
+ * Join the activity inbox to the open work each request blocks.
+ *
+ * @template {{id:string, blocks?:string}} T
+ * @param {T[]} items
+ * @param {Map<string, {status?:string, priority?:number, due_at?:string, dependencies?:{depends_on_id:string, type:string}[]}>} issues
+ * @param {number} [now]
+ * @returns {(T & {due:string|null})[]}
+ */
+export function byUrgency(items, issues, now = Date.now()) {
+  const blocked = new Map(items.map((i) => [i.id, new Set([i.blocks])]));
+  for (const [id, issue] of issues)
+    for (const { type, depends_on_id: gate } of issue.dependencies ?? [])
+      if (type === 'blocks') blocked.get(gate)?.add(id);
+  const questions = items.map((item) => {
+    const gate = issues.get(item.id);
+    const work = [...blocked.get(item.id)]
+      .map((id) => issues.get(id))
+      .filter((issue) => issue && issue.status !== 'closed');
+    return { item, priority: gate?.priority, due_at: gate?.due_at, work };
+  });
+  return rankRequests(questions, now).map(({ gate, due, days }) => ({
+    ...gate.item,
+    due: dueText(due, days)
+  }));
+}
+
+function dueText(due, days) {
+  if (!Number.isFinite(due)) return null;
+  if (days < 0) return 'Overdue';
+  if (days === 0) return 'Due today';
+  return (
+    'Due ' +
+    new Date(due).toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC'
+    })
+  );
+}
+
+/**
+ * @param {{id:string, headline:string, due?:string|null}} item - From the hub's activity inbox.
  * @param {{description?:unknown}} [gate] - Absent until the gates are read.
  * @param {string} [work] - Title of the task that waits on the answer.
  */
-export function request({ id, headline }, gate, work) {
+export function request({ id, headline, due = null }, gate, work) {
   const ask = fields(gate?.description) ?? {};
   const decision = line(ask.question) !== null;
   return {
@@ -33,6 +76,7 @@ export function request({ id, headline }, gate, work) {
     kind: decision ? 'decision' : line(ask.what) ? 'task' : null,
     work: line(work),
     when: line(ask.when_where),
+    due,
     why: line(ask.why),
     steps: lines(decision ? ask.you_do : ask.steps),
     done: line(ask.done_when),

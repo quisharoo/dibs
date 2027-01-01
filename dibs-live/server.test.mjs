@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 const fakeDibs = `#!${process.execPath}
-const { existsSync } = require('node:fs');
+const { appendFileSync, existsSync } = require('node:fs');
 const [verb, id] = process.argv.slice(2);
-const at = (m) => new Date(Date.now() + m * 60000).toISOString();
+const at = (m) => new Date(Number(process.env.START) + m * 60000).toISOString();
 const row = (id, more) => ({ id, title: 'Title ' + id, status: 'open', issue_type: 'task', priority: 2,
   labels: ['repo:app'], created_at: at(-60), updated_at: at(-5), ...more });
 const rows = [
@@ -30,7 +30,7 @@ else if (verb === 'gate') {
   console.log(JSON.stringify([row('abc-gate', { description: 'Ad-hoc gate blocking abc-secret\\n\\nReason: ' +
     JSON.stringify({ kind: 'task', what: 'Sign in', when_where: 'Laptop', steps: ['Open it.'], done_when: 'In.' }) })]));
 }
-else if (verb === 'show') console.log(JSON.stringify([{ ...rows.find((r) => r.id === id),
+else if (verb === 'show') appendFileSync(process.env.READS, id + '\\n'), console.log(JSON.stringify([{ ...rows.find((r) => r.id === id),
   description: '[ops-sync 0123456789abcdef failed]\\nhttps://example.test/run\\nIt broke.' }]));
 `;
 const freePort = () =>
@@ -43,9 +43,12 @@ const freePort = () =>
 
 test('Harbour gets open failures and requests, and the rest once Dibs recovers', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'harbour-'));
-  const [bin, ready, checks] = ['dibs', 'ready', 'last-run'].map((f) =>
-    join(dir, f)
-  );
+  const [bin, ready, checks, reads] = [
+    'dibs',
+    'ready',
+    'last-run',
+    'reads'
+  ].map((f) => join(dir, f));
   await writeFile(bin, fakeDibs);
   await chmod(bin, 0o755);
   await writeFile(checks, '');
@@ -59,6 +62,8 @@ test('Harbour gets open failures and requests, and the rest once Dibs recovers',
         PORT: String(port),
         DIBS_BIN: bin,
         READY: ready,
+        READS: reads,
+        START: String(Date.now()),
         OPS_LAST_RUN: checks,
         HARBOUR_PRIVATE: ''
       },
@@ -109,6 +114,13 @@ test('Harbour gets open failures and requests, and the rest once Dibs recovers',
       ['abc-fixed', false, null]
     ]
   );
+  const [red, fixed] = beads;
+  assert.deepEqual(red.fault, {
+    title: 'app’s nightly workflow',
+    what: 'It broke.',
+    job: null
+  });
+  assert.deepEqual([fixed.problem, fixed.fault], [null, null]);
   const detail = await fetch(base + '/progress/abc-red');
   assert.equal((await detail.json()).failure.reason, 'It broke.');
   assert.equal((await fetch(base + '/progress/abc-secret')).status, 404);
@@ -126,4 +138,6 @@ test('Harbour gets open failures and requests, and the rest once Dibs recovers',
     [full.id, full.work, full.when, full.steps],
     ['abc-gate', 'Title abc-secret', 'Laptop', ['Open it.']]
   );
+  // Two polls have run. An unchanged failure is read once, then once for its card.
+  assert.equal(await readFile(reads, 'utf8'), 'abc-red\nabc-red\n');
 });
