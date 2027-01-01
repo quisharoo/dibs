@@ -100,7 +100,7 @@ export function coseKey(cose) {
   const x = cose.get(-2);
   const coordinate = (/** @type {unknown} */ v) =>
     Buffer.isBuffer(v) && v.length === 32;
-  /** @type {import('node:crypto').JsonWebKey} */
+  /** @type {import('node:crypto').webcrypto.JsonWebKey} */
   let jwk;
   /** @type {-7|-8} */
   let alg;

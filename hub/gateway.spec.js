@@ -383,15 +383,15 @@ test('a listener without a front door ignores X-Forwarded-For', async (t) => {
  */
 async function socketResponse(port, request) {
   const socket = connect({ host: LOOPBACK, port });
-  /** @type {Buffer[]} */
-  const chunks = [];
+  let response = '';
+  socket.setEncoding('utf8');
   socket.setTimeout(3000, () =>
     socket.destroy(new Error('Test connection timed out'))
   );
-  socket.on('data', (chunk) => chunks.push(chunk));
+  socket.on('data', (chunk) => (response += chunk));
   socket.write(request);
   await once(socket, 'close');
-  return Buffer.concat(chunks).toString('utf8');
+  return response;
 }
 
 test('returns 408 when complete headers precede a stalled body', async (t) => {
