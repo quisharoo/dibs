@@ -42,6 +42,9 @@ what counts as the public interface.
 - A deploy updates and restarts Harbour on a host where `dibs-harbour.service`
   is installed. It now runs from the current release, so a copy in
   `~/services/dibs-live` is no longer used.
+- The gateway request log records a caller that left before its reply, as
+  `aborted_ms=`, and names `list_spaces` calls. A failed call with no line never
+  reached the hub.
 
 ### Added
 

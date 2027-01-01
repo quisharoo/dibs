@@ -7,6 +7,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { format } from 'node:util';
 import { createAutomationApp } from './automation.js';
 import { registerSpaces } from './connector.js';
 import { assertInlineAllowed } from './csp-fixture.js';
@@ -1576,7 +1577,15 @@ test('list_spaces distinguishes cached definitions from missing grants', async (
     return info.contract;
   };
   // Cached client predates brief and deferred, and lacks a heartbeat grant.
+  const log = t.mock.method(console, 'info');
   const current = await discover();
+  assert.ok(
+    log.mock.calls.some(
+      ({ arguments: args }) =>
+        format(...args) === 'actor=reader operation=list_spaces'
+    )
+  );
+  log.mock.restore();
   const cachedReady = ['label', 'label_any', 'limit'];
   const cachedStatuses = ['open', 'in_progress', 'blocked', 'closed'];
   assert.deepEqual(

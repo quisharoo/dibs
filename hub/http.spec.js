@@ -68,3 +68,30 @@ test('every 401 is logged with whether a bearer came (hub-d3xqb)', async (t) => 
     lines.join('\n')
   );
 });
+
+test('a caller that leaves before the reply is logged as aborted, once', async (t) => {
+  const { createGatewayApp, createGatewayServer } = await import('./http.js');
+  const app = createGatewayApp();
+  app.get('/stuck', () => {});
+  app.get('/quick', (_request, response) => response.sendStatus(204));
+  const server = createGatewayServer(app).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  /** @type {string[]} */
+  const lines = [];
+  t.mock.method(console, 'info', (/** @type {unknown[]} */ ...args) => {
+    lines.push(format(...args));
+  });
+  const address = /** @type {import('node:net').AddressInfo} */ (
+    server.address()
+  );
+  const base = `http://127.0.0.1:${address.port}`;
+  await assert.rejects(
+    fetch(base + '/stuck', { signal: AbortSignal.timeout(50) })
+  );
+  await fetch(base + '/quick');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(lines.length, 2, lines.join('\n'));
+  assert.match(lines[0], /path=\/stuck status=none aborted_ms=\d+\.\d\d$/);
+  assert.equal(lines[1], 'request method=GET path=/quick status=204');
+});
