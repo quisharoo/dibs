@@ -891,6 +891,63 @@ class AutoMerge(unittest.TestCase):
                 sync.auto_merge("o/r", True, waiting)
             self.assertEqual(writes, expected)
 
+    def test_onemore_limit_recovery_on_the_same_validated_head(self):
+        for number, head, refused, initial in [
+                (3951, "a3b2bb81da2fbda41a320bebb900257a1803f6df", "00:15:24", None),
+                (3949, "546d78cca1204778b2a7de0cbbe91175f5751d36", "00:43:15", "00:43:05")]:
+            with self.subTest(number=number):
+                at = sync.timestamp(f"2027-01-01T{refused}Z")
+                owner = {"login": sync.AUTO_MERGE_AUTHOR}
+                bot = {"login": sync.CODEX + "[bot]"}
+                state = {"code_review": {"commit_sha": head, "status": "failed"}}
+                comments = [{"user": bot, "updated_at": at.isoformat(),
+                             "body": f"<!-- codex-review-state:v1 {json.dumps(state)} -->"}]
+                if initial:
+                    comments.append({"user": owner, "created_at": f"2027-01-01T{initial}Z",
+                                     "body": "@codex review\n\n" + sync.REVIEW_REQUEST.format(sha=head)})
+                comments.append({"user": bot, "created_at": at.isoformat(), "body": sync.REVIEW_LIMIT})
+                candidate = pr(number=number, headRefOid=head, author=owner, updatedAt=at.isoformat())
+                required = {"validation", sync.REVIEW_CHECK}
+
+                def tick(minutes, threads=(), passed=False):
+                    now = at + timedelta(minutes=minutes)
+                    _, writes, _, _ = self.gh([candidate], threads=threads,
+                                              posted=[dict(first_seen(), created_at=at.isoformat())])
+                    answer = sync.command
+                    sync.command = lambda *args, parse=True: (
+                        [comments] if args[:3] == ("gh", "api", "--paginate") else answer(*args, parse=parse))
+                    with patch.object(sync, "datetime", wraps=datetime) as clock:
+                        clock.now.return_value = now
+                        sync.review_status("o/r", True)
+                        candidate["statusCheckRollup"][1:] = [w for w in writes if "state" in w]
+                        self.assertEqual(sync.required_checks_pass(candidate, required), passed)
+                        return [w["body"] for w in writes if "body" in w], list(sync.pulls("o/r", {}))
+
+                self.assertEqual(tick(179), ([], []))
+                candidate["statusCheckRollup"] = [check("validation", None, "IN_PROGRESS")]
+                self.assertEqual(tick(180), ([], []))
+                candidate["statusCheckRollup"][0] = check("validation", "SUCCESS")
+                asks, stuck = tick(180)
+                self.assertEqual((len(asks), stuck), (1, []))
+                comments.append({"user": owner, "created_at": (at + timedelta(hours=3)).isoformat(),
+                                 "body": asks[0]})
+                self.assertEqual(tick(181), ([], []))
+                self.assertEqual(tick(359), ([], []))
+                asks, stuck = tick(360)
+                self.assertEqual(asks, [])
+                self.assertIn("request a review", stuck[0][3])
+                comments.pop()
+                asks, stuck = tick(180, [(sync.CODEX, False, head)])
+                self.assertEqual(asks, [])
+                self.assertIn("Codex finding 1", stuck[0][3])
+                comments.append({"user": owner, "created_at": "2027-01-01T14:18:16Z", "body": "@codex review"})
+                manual = sync.timestamp(comments[-1]["created_at"])
+                elapsed = (manual - at).total_seconds() / 60
+                self.assertEqual(tick(elapsed), ([], []))
+                comments.append({"user": bot, "body": "codex-review-receipt:v1 Didn't find any major issues "
+                                 f"**Reviewed commit:** `{head[:9]}`"})
+                self.assertEqual(tick(elapsed + 1, passed=True), ([], []))
+
     def test_an_exhausted_review_limit_waits_and_asks_again_by_itself(self):
         # hub-1qp6c, hub-5x0ci: credits came back, and nothing asked Codex again.
         candidate = pr(headRefOid="abc", baseRefName="main", author={"login": sync.AUTO_MERGE_AUTHOR})
@@ -899,7 +956,7 @@ class AutoMerge(unittest.TestCase):
             return (now - timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
         codex, owner = {"login": sync.CODEX + "[bot]"}, {"login": "Quisharoo"}
         state = ('<!-- codex-review-state:v1 {"code_review": {"commit_sha": "abc", "status": "failed"}} -->')
-        ask = {"user": owner, "body": sync.REVIEW_REQUEST.format(sha="abc")}
+        ask = {"user": owner, "body": sync.REVIEW_REQUEST.format(sha="abc") + "\n" + sync.LIMIT_RETRY_MARKER}
         limit = {"user": codex, "body": sync.REVIEW_LIMIT + ". See the dashboard."}
         for author, failed, rest, verdict, asks in [
                 (None, 4, [dict(limit, created_at=ago(4))], "pending", 1),
