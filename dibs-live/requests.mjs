@@ -1,3 +1,5 @@
+import { rankRequests } from '../hub/request-urgency.js';
+
 // What each open request asks the owner to do. The hub checks and owns the
 // format (hub/human-gate.js). Older and plain-text requests exist, so this reads
 // what it can for display and leaves out the rest. The title is the hub's own.
@@ -19,18 +21,12 @@ function fields(description) {
   }
 }
 
-const DAY = 86400_000;
-const dayOf = (ms) => Math.floor(ms / DAY); // in UTC, as due dates are recorded
-
 /**
- * Most urgent first: overdue or due within a week by date, then by priority, then
- * the longest wait. A request takes the earliest date and highest priority among
- * itself and the open tasks it blocks. Every gate starts at P2, so its own
- * priority counts only when someone raised it, as on the owner page (hub/gates.js).
+ * Join the activity inbox to the open work each request blocks.
  *
  * @template {{id:string, blocks?:string}} T
  * @param {T[]} items
- * @param {Map<string, {status?:string, priority?:number, due_at?:string, created_at?:string, dependencies?:{depends_on_id:string, type:string}[]}>} issues
+ * @param {Map<string, {status?:string, priority?:number, due_at?:string, dependencies?:{depends_on_id:string, type:string}[]}>} issues
  * @param {number} [now]
  * @returns {(T & {due:string|null})[]}
  */
@@ -39,39 +35,18 @@ export function byUrgency(items, issues, now = Date.now()) {
   for (const [id, issue] of issues)
     for (const { type, depends_on_id: gate } of issue.dependencies ?? [])
       if (type === 'blocks') blocked.get(gate)?.add(id);
-  const today = dayOf(now);
-  return items
-    .map((item) => {
-      const gate = issues.get(item.id);
-      const work = [...blocked.get(item.id)]
-        .map((id) => issues.get(id))
-        .filter((issue) => issue && issue.status !== 'closed');
-      const dates = [gate, ...work]
-        .map((issue) => Date.parse(issue?.due_at))
-        .filter(Number.isFinite);
-      const levels = [gate?.priority < 2 ? gate : null, ...work]
-        .map((issue) => issue?.priority)
-        .filter(Number.isFinite);
-      const due = Math.min(...dates);
-      const days = dayOf(due) - today;
-      return {
-        item: { ...item, due: dueText(due, days) },
-        soon: days <= 7 ? due : Infinity,
-        priority: levels.length ? Math.min(...levels) : (gate?.priority ?? 5),
-        since: Date.parse(gate?.created_at) || Infinity
-      };
-    })
-    .sort(
-      (a, b) =>
-        order(a.soon, b.soon) ||
-        a.priority - b.priority ||
-        order(a.since, b.since) ||
-        order(a.item.id, b.item.id)
-    )
-    .map(({ item }) => item);
+  const questions = items.map((item) => {
+    const gate = issues.get(item.id);
+    const work = [...blocked.get(item.id)]
+      .map((id) => issues.get(id))
+      .filter((issue) => issue && issue.status !== 'closed');
+    return { item, priority: gate?.priority, due_at: gate?.due_at, work };
+  });
+  return rankRequests(questions, now).map(({ gate, due, days }) => ({
+    ...gate.item,
+    due: dueText(due, days)
+  }));
 }
-
-const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 function dueText(due, days) {
   if (!Number.isFinite(due)) return null;

@@ -12,7 +12,7 @@ Open http://localhost:4747. Needs Node 22+ and a working `dibs` CLI. Set `GITHUB
 
 Open [Harbour locally](http://127.0.0.1:4747/harbour.html). It leads with what needs you: every open request, with the time it takes and the first step when recorded. Select one for all its steps and the link that answers it. Requests written as plain text show only their title and that link.
 
-The most urgent request comes first: overdue or due within a week by date, then by priority, then the longest wait. A request takes the earliest date and the highest priority of itself and the open tasks it blocks. Every request starts at P2, so its own priority counts only if someone raised it to P0 or P1.
+Harbour uses the same order as the owner page. Critical requests come first. Each request shows the deadline for the most urgent open task it blocks, or the request’s own deadline if earlier. Ties keep their inbox order.
 
 Each boat is claimed work, with one sail colour per repo. A large lit boat, named by its task, needs your answer. The rest stay small; hover over or select one for its details. Select a star for a task closed in the last day. The totals open the same tasks as lists. The lighthouse opens the owner page. Only the selected task can trigger a read through the GitHub CLI. PRs must identify that exact task.
 
