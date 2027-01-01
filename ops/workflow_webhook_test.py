@@ -85,14 +85,16 @@ class Delivery(unittest.TestCase):
                 patch.object(sync, "load_config", return_value=CONFIG), \
                 patch.dict(os.environ, OPS_SYNC_LOCK=root + "/lock"), \
                 patch.object(sync, "command") as command, patch.object(sync, "finish") as heartbeat, \
-                patch.object(sync, "review_status") as review, patch.object(sync, "auto_merge") as merge, \
+                patch.object(sync, "review_status", return_value={7}) as review, patch.object(sync, "auto_merge") as merge, \
                 patch.object(sys, "argv", ["sync.py", "--pr-only", "--apply"]):
             self.assertEqual(sync.main(), False)
             command.assert_not_called()  # no Beads listing, no other sources
             heartbeat.assert_not_called()
             self.assertEqual([c.args for c in review.call_args_list],
                              [(repo, True) for repo in CONFIG.get("reviewed_repos", [])])
-            self.assertEqual([c.args for c in merge.call_args_list], [(repo, True) for repo in CONFIG["pr_repos"]])
+            reviewed = CONFIG.get("reviewed_repos", [])
+            self.assertEqual([c.args for c in merge.call_args_list],
+                             [(repo, True, {7} if repo in reviewed else ()) for repo in CONFIG["pr_repos"]])
             merge.side_effect = RuntimeError("boom")
             self.assertEqual(sync.main(), True)
 

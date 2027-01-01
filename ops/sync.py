@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 import sys
 import tempfile
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from dispatch import PARK, PARKED, UNPARK, repository, waiting as dispatch_waiting
@@ -514,8 +514,10 @@ def stuck_reasons(pr, required, now):
         reasons.append("changes requested")
     failed = sorted(name for name, result in checks.items()
                     if result in PR_FAILED)
+    # A pending review hides nothing: ops-sync asks for a repeat one only once the other
+    # checks pass, so a failure waiting on it would wait forever.
     pending = any(result in {"", "PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING"}
-                  for result in checks.values())
+                  for name, result in checks.items() if name != REVIEW_CHECK)
     if failed and not pending:
         reasons.append("required checks failed: " + ", ".join(failed))
     updated = datetime.fromisoformat(pr["updatedAt"].replace("Z", "+00:00"))
@@ -643,15 +645,21 @@ def unlanded(repo, existing, now=None):
     for ref in sorted(tracked - listed):
         merged.append(command("gh", "pr", "view", ref.rsplit(":", 1)[-1], "-R", repo, "--json",
                               "number,headRefName,headRefOid,isCrossRepository,url"))
+    if not merged:
+        return
     flagged = set()
+    # One listing for every branch: a lookup per merged PR took a third of the pass and
+    # grew with each merge until the run hit its time limit (hub-niz14). A failed or
+    # empty listing must not read as "deleted": that would retire open recovery work.
+    pages = command("gh", "api", "--paginate", "--slurp", f"repos/{repo}/git/matching-refs/heads/?per_page=100")
+    tips = {ref["ref"]: ref["object"]["sha"] for page in pages for ref in page}
+    if "refs/heads/main" not in tips:
+        raise RuntimeError(f"{repo}: the branch listing has no main")
     for pr in merged:
         branch = pr["headRefName"]
         if pr["isCrossRepository"] or branch in open_heads:
             continue
-        # matching-refs answers [] for a deleted branch, so any failure is a real one
-        # and must not read as "deleted": that would retire open recovery work.
-        refs = command("gh", "api", f"repos/{repo}/git/matching-refs/heads/{quote(branch, safe='/')}")
-        tip = next((r["object"]["sha"] for r in refs if r["ref"] == f"refs/heads/{branch}"), None)
+        tip = tips.get(f"refs/heads/{branch}")
         if not tip or tip == pr["headRefOid"]:
             continue
         # Commits after the merged head that main does not have either. A branch
@@ -844,17 +852,29 @@ def same_patches(repo, before, after):
         return False
 
 
+def limit_reply(comment):
+    return ((comment.get("user") or {}).get("login") in CODEX_LOGINS
+            and (comment.get("body") or "").startswith(REVIEW_LIMIT))
+
+
+def timestamp(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def review_blockers(repo, number, head, base="main", apply=False):
     """Return blockers and the original SHA when carrying a clean review."""
     comments = command("gh", "api", "--paginate", "--slurp",
                        f"repos/{repo}/issues/{number}/comments?per_page=100")
-    review, receipt = {}, None
+    review, receipt, state_at, limit_at = {}, None, None, None
     for page in comments:
         for comment in page:
             if (comment.get("user") or {}).get("login") not in CODEX_LOGINS:
                 continue
             body = comment.get("body") or ""
+            if limit_reply(comment):
+                limit_at = comment["created_at"]
             for state in re.findall(r"codex-review-state:v1 (\{.*?\}) -->", body):
+                state_at = comment.get("updated_at")
                 review = json.loads(state).get("code_review") or {}
                 receipt = None
             # A requested re-review can post only a receipt, leaving the
@@ -871,7 +891,9 @@ def review_blockers(repo, number, head, base="main", apply=False):
         if review.get("status") == "failed" and reviewed:
             if reviewed != head:
                 return [STALE_REVIEW], None
-            return ["Codex could not complete the review"], None
+            # Codex edits its state, then replies why. An older reply explains an older failure.
+            limited = limit_at and state_at and timestamp(limit_at) >= timestamp(state_at) - timedelta(minutes=5)
+            return [LIMITED_REVIEW if limited else "Codex could not complete the review"], None
         return ["Codex review has not finished. Auto-merge waits for review."], None
     if reviewed == head:
         return thread_blockers(repo, number), None
@@ -907,8 +929,14 @@ def thread_blockers(repo, number, settled=None, apply=False):
 
 REVIEW_CHECK = "codex-review"
 STALE_REVIEW = "Codex reviewed an earlier diff. Waiting for review of this head."
-# Marks ops-sync's own review request, so each head is asked about once.
+# Codex's answer when the account has no reviews left. It recovers by itself, so this
+# waits and asks again instead of filing work that no agent can do.
+REVIEW_LIMIT = "You have reached your Codex usage limits for code reviews"
+LIMITED_REVIEW = "Codex is out of review credits. ops-sync asks again until it can review."
+# Marks ops-sync's own review request, so each head is asked about once, or again
+# after these waits while Codex is out of credits.
 REVIEW_REQUEST = "<!-- ops-sync:review-request {sha} -->"
+REVIEW_RETRY, REVIEW_RETRY_MAX = timedelta(hours=3), timedelta(hours=24)
 
 
 # Each push to a PR under repair used to buy a review: onemore#3867 had five clean
@@ -932,12 +960,21 @@ def settled(repo, pr, required):
     return bool(seen) and datetime.now(timezone.utc) - min(seen) >= REVIEW_QUIET
 
 
-def request_review(repo, number, head):
-    """Ask Codex to review `head`, once: it reviews by itself only when a PR opens."""
+def request_review(repo, number, head, *, limited=False):
+    """Ask Codex to review `head`, once: it reviews by itself only when a PR opens.
+    While it is out of credits, ask again 3, 6, 12 and then every 24 hours after
+    its last refusal."""
     marker = REVIEW_REQUEST.format(sha=head)
-    comments = command("gh", "api", "--paginate", "--slurp",
-                       f"repos/{repo}/issues/{number}/comments?per_page=100")
-    if any(marker in (comment.get("body") or "") for page in comments for comment in page):
+    pages = command("gh", "api", "--paginate", "--slurp",
+                    f"repos/{repo}/issues/{number}/comments?per_page=100")
+    comments = [comment for page in pages for comment in page]
+    asked = sum(marker in (comment.get("body") or "") for comment in comments)
+    if limited:
+        last = max(timestamp(comment["created_at"]) for comment in comments
+                   if marker in (comment.get("body") or "") or limit_reply(comment))
+        if datetime.now(timezone.utc) - last < min(REVIEW_RETRY * 2 ** min(asked, 3), REVIEW_RETRY_MAX):
+            return
+    elif asked:
         return
     print(f"{repo}#{number}: asking Codex to review {head[:9]}")
     command("gh", "api", "-X", "POST", f"repos/{repo}/issues/{number}/comments",
@@ -1024,12 +1061,13 @@ def generated_hook(repo, pr):
 
 def review_status(repo, apply):
     """Post Codex's verdict on every open PR's head as the required status
-    REVIEW_CHECK, so GitHub enforces it on every merge path (one owner)."""
+    REVIEW_CHECK, so GitHub enforces it on every merge path (one owner).
+    Returns the PRs waiting for Codex to have review credits again."""
     prs = command("gh", "pr", "list", "-R", repo, "--state", "open", "-L", "200",
                   "--json", "number,headRefOid,baseRefName,baseRefOid,author,headRefName,isCrossRepository,"
                   "statusCheckRollup")
     # One status per commit: PRs sharing a head get the worst verdict among them.
-    verdicts, scopes, required_names = {}, {}, None
+    verdicts, scopes, required_names, out_of_credits = {}, {}, None, set()
     for pr in prs:
         sha, author = pr["headRefOid"], (pr.get("author") or {}).get("login", "")
         base = pr.get("baseRefOid") or pr.get("baseRefName") or "main"
@@ -1051,15 +1089,19 @@ def review_status(repo, apply):
                 clear = f"#{pr['number']}: changes no path listed in {REVIEW_SCOPE}"
             if generated:
                 clear = f"#{pr['number']}: exact generated hook from prepared main release"
-            stale = blockers == [STALE_REVIEW]
+            limited = blockers == [LIMITED_REVIEW]
+            stale = limited or blockers == [STALE_REVIEW]
+            if limited:
+                out_of_credits.add(pr["number"])
             if stale:
                 if not author or author.casefold() != AUTO_MERGE_AUTHOR.casefold():
-                    blockers = [STALE_REVIEW + " Owner action required."]
+                    blockers = [(STALE_REVIEW if not limited else "Codex is out of review credits.")
+                                + " Owner action required."]
                 elif apply:
                     if required_names is None:
                         required_names = required_checks(repo)
                     if settled(repo, pr, required_names):
-                        request_review(repo, pr["number"], sha)
+                        request_review(repo, pr["number"], sha, limited=limited)
             pending = stale or (blockers and blockers[0].startswith("Codex review has not finished"))
             verdict = (("pending" if pending else "failure") if blockers else "success",
                        f"#{pr['number']}: {blockers[0]}" if blockers else clear)
@@ -1076,6 +1118,7 @@ def review_status(repo, apply):
             command("gh", "api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", f"state={state}",
                     "-f", f"context={REVIEW_CHECK}", "-f", f"description={description[:140]}",
                     "-f", f"target_url=https://github.com/{repo}/pull/{number}")
+    return out_of_credits
 
 
 def landing_checks(repo, reviewed, hub_repo, gh="gh"):
@@ -1114,9 +1157,10 @@ def finish_hook(repo, number, head, apply):
         print(f"{repo}#{number}: hook PR {outcome}")
 
 
-def auto_merge(repo, apply):
+def auto_merge(repo, apply, out_of_credits=()):
     """Enable squash auto-merge on the owner's ready PRs. GitHub merges once the
-    required checks pass, Codex's review included in reviewed_repos."""
+    required checks pass, Codex's review included in reviewed_repos. A PR that waits
+    days for review credits must not hold the hub's one update turn meanwhile."""
     required, hub = landing_checks(repo, REVIEWED_REPOS, HUB_REPOSITORY)
     fields = "number,isDraft,autoMergeRequest,baseRefName,headRefOid,mergeStateStatus"
     if hub:
@@ -1159,7 +1203,7 @@ def auto_merge(repo, apply):
             print(f"{repo}#{number}: branch update {'requested' if apply else 'needed'}")
             turn_taken = True
             continue
-        if any(result in PR_FAILED for result in checks.values()):
+        if any(result in PR_FAILED for result in checks.values()) or hub and pr["number"] in out_of_credits:
             continue
         if pr.get("autoMergeRequest"):
             turn_taken = hub
@@ -1397,10 +1441,12 @@ def reconcile(item, existing, apply):
     if (bead and meta.get("awaiting_source") and state in {"failed", "stuck"}
             and not waiting(meta, exclude="awaiting_source")
             and managed(bead) and not bead.get("assignee")):
+        if noted and run_updated:
+            return  # The same failed run the worker already answered: wait for the next one.
         if apply:
             command("bdh", "update", bead["id"], "--if-revision", str(bead["revision"]),
                     *UNPARK, "--unset-metadata", "awaiting_source", "--append-notes",
-                    f"Source still {state}. {details}", "--json")
+                    f"[ops-sync {marker} {state}]\nSource still {state}. {details}", "--json")
         return
     if noted and not (monitor and bead["status"] == "closed"):
         return
@@ -1426,10 +1472,9 @@ def reconcile(item, existing, apply):
     if bead:
         # A source that starts hitting more users raises its bead; nothing here lowers one.
         raise_to = ["--priority", urgency] if urgency and int(urgency) < int(bead.get("priority", 9)) else []
-        # A worker that could not read an older CI run's diagnostics marks needs:host,
-        # and dispatch then skips the bead. A fresh failure brings new evidence, so it
-        # goes back to dispatch; attempts stay counted, and two misses block it.
-        release = (["--remove-label", "needs:host"]
+        # Dispatch holds a bead under needs:host once its tries are spent. A fresh failure
+        # brings new evidence, so it buys new tries; dispatch_cycles still bounds them all.
+        release = (["--remove-label", "needs:host", "--set-metadata", "dispatch_attempts=0"]
                    if ref.startswith(("github:", "testflight:")) and state not in CLEARED
                    and bead["status"] == "open" and not bead.get("assignee")
                    and "needs:host" in (bead.get("labels") or []) else [])
@@ -1785,16 +1830,16 @@ def main():
 
 def landing_pass(apply):
     """Review status, then auto-merge, for each configured repository."""
-    errors = 0
+    errors, out_of_credits = 0, {}
     for repo in REVIEWED_REPOS:
         try:
-            review_status(repo, apply)
+            out_of_credits[repo] = review_status(repo, apply)
         except Exception as error:
             errors += 1
             print(f"{repo} {REVIEW_CHECK}: {type(error).__name__}: {error}", file=sys.stderr)
     for repo in PR_REPOS:
         try:
-            auto_merge(repo, apply)
+            auto_merge(repo, apply, out_of_credits.get(repo) or ())
         except Exception as error:
             errors += 1
             print(f"{repo} auto-merge: {type(error).__name__}: {error}", file=sys.stderr)
