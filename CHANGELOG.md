@@ -62,6 +62,10 @@ what counts as the public interface.
 
 ### Fixed
 
+- `review_exempt_authors` in `ops.json` exempts a pull request from Codex review
+  only while GitHub vouches that every commit is by that author. A commit pushed
+  by anyone else, or a merge of the base branch, now needs a review, and
+  ops-sync asks for it.
 - Harbour's lighthouse links to the owner page again after starting while the
   hub was down. It asked for the address only once.
 - When an agent starts `dibs pickup`, a worker that exits no longer keeps
