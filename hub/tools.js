@@ -529,71 +529,107 @@ const BRIEF = z
     'Return compact rows: title, state, labels, claim (active, expired or unleased) and counts. Omit for full rows with text, metadata, dependencies and timestamps.'
   );
 
-const TOOLS = Object.freeze({
-  list: tool(
-    'Filter issues before pagination. To look something up, pass q with brief true: the best title or ID match comes first. For recent closures use status closed with closed_after. Keep filters unchanged when passing next_cursor as cursor.',
-    {
-      status: STATUS.or(
-        z.array(STATUS).min(1).max(STATUS.options.length)
-      ).optional(),
-      ...activityFilters.shape,
-      q: z
-        .string()
-        .trim()
-        .min(1)
-        .max(255)
-        .optional()
-        .describe(
-          'Search title or ID, case insensitive. Matches one phrase, so prefer a distinctive word.'
-        ),
-      closed_after: z.iso.datetime({ offset: true }).optional(),
-      closed_before: z.iso.datetime({ offset: true }).optional(),
-      brief: BRIEF,
-      due_before: z.iso.datetime({ offset: true }).optional(),
-      due_after: z.iso.datetime({ offset: true }).optional(),
-      limit: LIMIT,
-      cursor: z.string().min(1).max(4096).optional()
-    },
-    async (params, _, gateway) => {
-      const { filters, note } = await projectFilters(gateway, params);
-      return {
-        ...(note ? { note } : {}),
-        method: 'GET',
-        path: '/issues',
-        params: {
-          ...filters,
-          brief: params.brief ? 'true' : undefined,
-          // A search reads whole core pages, ranks them and cuts its own page.
-          // A cursor core issued continues in core's order.
-          ...(params.q && (!params.cursor || isRankedCursor(params.cursor))
-            ? { limit: 100, cursor: undefined }
-            : {})
-        }
-      };
-    },
-    async (input, first, request, read) => {
-      const { limit, cursor, brief, ...filters } = input;
-      const { q } = filters;
-      let page = first;
-      if (q && (!cursor || isRankedCursor(cursor))) {
-        /** @param {CoreRequest['params']} params */
-        const again = (params) =>
-          read({ ...request, params: { ...request.params, ...params } });
-        page =
-          (await rankedPage(
-            async (next) => (next ? again({ cursor: next }) : first),
-            { q, limit, cursor, filters },
-            badRequest
-          )) ??
-          // Too many matches to rank: newest first, and say so.
-          withNote(
-            await again({ limit }),
-            'Too many matches to rank, so these are newest first. Narrow q or add filters for the best match first.'
-          );
+const PHRASE = z.string().trim().min(1).max(255);
+
+const listOne = tool(
+  'Filter issues before pagination. To look something up, pass q with brief true: the best title or ID match comes first. For recent closures use status closed with closed_after. Keep filters unchanged when passing next_cursor as cursor.',
+  {
+    status: STATUS.or(
+      z.array(STATUS).min(1).max(STATUS.options.length)
+    ).optional(),
+    ...activityFilters.shape,
+    q: PHRASE.optional(),
+    closed_after: z.iso.datetime({ offset: true }).optional(),
+    closed_before: z.iso.datetime({ offset: true }).optional(),
+    brief: BRIEF,
+    due_before: z.iso.datetime({ offset: true }).optional(),
+    due_after: z.iso.datetime({ offset: true }).optional(),
+    limit: LIMIT,
+    cursor: z.string().min(1).max(4096).optional()
+  },
+  async (params, _, gateway) => {
+    const { filters, note } = await projectFilters(gateway, params);
+    return {
+      ...(note ? { note } : {}),
+      method: 'GET',
+      path: '/issues',
+      params: {
+        ...filters,
+        brief: params.brief ? 'true' : undefined,
+        // A search reads whole core pages, ranks them and cuts its own page.
+        // A cursor core issued continues in core's order.
+        ...(params.q && (!params.cursor || isRankedCursor(params.cursor))
+          ? { limit: 100, cursor: undefined }
+          : {})
       }
-      return withNote(brief ? briefPage(page) : page, request.note);
+    };
+  },
+  async (input, first, request, read) => {
+    const { limit, cursor, brief, ...filters } = input;
+    const { q } = filters;
+    let page = first;
+    if (q && (!cursor || isRankedCursor(cursor))) {
+      /** @param {CoreRequest['params']} params */
+      const again = (params) =>
+        read({ ...request, params: { ...request.params, ...params } });
+      page =
+        (await rankedPage(
+          async (next) => (next ? again({ cursor: next }) : first),
+          { q, limit, cursor, filters },
+          badRequest
+        )) ??
+        // Too many matches to rank: newest first, and say so.
+        withNote(
+          await again({ limit }),
+          'Too many matches to rank, so these are newest first. Narrow q or add filters for the best match first.'
+        );
     }
-  ),
+    return withNote(brief ? briefPage(page) : page, request.note);
+  }
+);
+
+/**
+ * List, or search several phrases under the same filters in one call. Each
+ * phrase keeps its own ranked page, so an empty one still means no match. One
+ * failed search fails the call: a partial reply would read as "no duplicate".
+ */
+const list = {
+  description: listOne.description,
+  schema: listOne.schema.extend({
+    q: PHRASE.or(z.array(PHRASE).min(1).max(10))
+      .optional()
+      .describe(
+        'Search title or ID, case insensitive. Matches one phrase, so prefer a distinctive word. To check several possible duplicates at once, pass up to 10 phrases: results then has one page per phrase, each with its q and up to limit items.'
+      )
+  }),
+  /** @type {typeof listOne.execute} */
+  async execute(gateway, name, actor, input, holder) {
+    const { q, ...rest } = list.schema.parse(input);
+    if (!Array.isArray(q))
+      return listOne.execute(gateway, name, actor, input, holder);
+    if (rest.cursor)
+      throw badRequest('cursor continues one search. Pass its q alone.');
+    return {
+      results: await Promise.all(
+        [...new Set(q)].map(async (phrase) => ({
+          q: phrase,
+          .../** @type {object} */ (
+            await listOne.execute(
+              gateway,
+              name,
+              actor,
+              { ...rest, q: phrase },
+              holder
+            )
+          )
+        }))
+      )
+    };
+  }
+};
+
+const TOOLS = Object.freeze({
+  list,
   show: tool(
     'Read an issue. Start with view "compact": current state, revision, claim and lease, bounded text and the latest comments, naming whatever it shortened. Then use section for the full text or comment history. The default view "full" returns everything at once and can be very long.',
     {
