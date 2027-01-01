@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 import dispatch as d
 import sync
-from fake_commands import Hub
+from fake_commands import Hub, RealSimulator
 
 
 def claimed(row):
@@ -1627,6 +1627,12 @@ os.execv(command[0], command)
                 self.run_job(tmp, env, "exit 0")
                 self.assertEqual(self.simctl(tmp), ["list devices booted -j with", "shutdown all with"])
                 self.assertFalse((tmp / "booted").exists())
+
+    def test_no_ops_test_can_reach_a_real_simulator(self):
+        # "help" changes nothing, should the guard in fake_commands ever be gone.
+        for command in (["/usr/bin/xcrun", "simctl", "help"], ["sudo", "-n", "/usr/bin/xcrun", "simctl", "help"]):
+            with self.subTest(command=command), self.assertRaises(RealSimulator):
+                subprocess.run(command, capture_output=True, timeout=30)
 
     def test_the_operators_own_simulators_are_left_alone(self):
         tmp, env = self.worker_account()

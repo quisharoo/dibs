@@ -389,6 +389,8 @@ class DisposableCheckout(unittest.TestCase):
         self.enterContext(patch.object(dispatch, "HOST_WORKER", ["sh", "-c", script, "sh", "{report}"]))
         self.enterContext(patch.object(dispatch, "as_worker_user", lambda args, env: args))
         self.enterContext(patch.object(dispatch, "sweep_worker"))
+        # Without sudo these would be the simulators of whoever runs the tests.
+        self.enterContext(patch.object(dispatch, "stop_simulators"))
         dispatch.dispatch(self.row, "org/app")
 
     REPORT = """echo '{"result":"done","summary":"Fixed","commit":"fix: change the file"}' > "$1"\n"""
