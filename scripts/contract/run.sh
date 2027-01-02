@@ -273,6 +273,13 @@ check 'activity reads a real claim, ready page and the gate question' jq -e --ar
   any(.work.current[]; .id == $id) and
   any(.inbox.items[]; .id == $gate and .headline == "Sign in" and .blocks == $id)' \
   <<< "$(bdh_session holder activity --json)"
+check 'history names who claimed the task, and omits the copied bead' jq -e --arg id "$id" --arg actor "$actor" '
+  .id == $id and any(.items[]; .event == "claimed" and .actor == $actor and .from == null) and
+  any(.items[]; .event == "label_added" and .to == "repo:contract") and any(.items[]; .event == "created")' \
+  <<< "$(bdh_session reader history "$id" --json)"
+check 'history stops at its limit and says so' jq -e '.truncated and (.items | length) == 1' \
+  <<< "$(bdh_session reader history "$id" --limit 1 --json)"
+refused 'history of an unknown task is refused' 'Cannot read the history' bdh_session reader history ct-none
 check 'human gate listed' grep -q -- "${gate:-no gate id}" <<< "$(bd gate list 2>&1)"
 open_gates() {
   node --input-type=module -e "

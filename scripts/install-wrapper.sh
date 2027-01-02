@@ -80,9 +80,9 @@ if [[ -z $space_dir && ${1:-} == attention ]]; then
 fi
 # The native help cannot know the wrapper's own flags; name them first.
 if [[ -z $space_dir && ( ${1:-} == help || ${1:-} == --help || ${1:-} == -h ) ]]; then
-  printf '%s\n' 'dibs activity [--json]    Filter claims, blockers, ready work and gates with --label and --label-any.' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs moved [--since 24h]  Show progress since your last report.' 'dibs open [harbour]       Print the owner page or Harbour address and open it in a browser.' 'dibs pickup --help        Start an agent from cron when a task is waiting for it.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
+  printf '%s\n' 'dibs activity [--json]    Filter claims, blockers, ready work and gates with --label and --label-any.' 'dibs doctor [--json]      Check installation and connectivity without updating.' 'dibs history ID [--json]  Show who changed a task and when.' 'dibs moved [--since 24h]  Show progress since your last report.' 'dibs open [harbour]       Print the owner page or Harbour address and open it in a browser.' 'dibs pickup --help        Start an agent from cron when a task is waiting for it.' 'dibs --space NAME COMMAND  Run any command below in a hub space (dibs health lists them).' ''
 fi
-if [[ ${1:-} == activity ]]; then
+if [[ ${1:-} == activity || ${1:-} == history ]]; then
   export BEADS_HUB_URL="https://$endpoint" BEADS_HUB_TOKEN_FILE="$token_file" BEADS_HUB_PROJECT="$expected_project" BEADS_HUB_CA_FILE="$hub_ca"
   if [[ -n $space_dir ]]; then
     export BEADS_HUB_URL="https://$endpoint/${space_dir##*/}" BEADS_HUB_PROJECT=

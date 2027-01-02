@@ -1497,6 +1497,57 @@ def ready_defaults(args):
     return args[:end] + defaults + args[end:]
 
 
+def hub_read(path):
+    """GET one gateway read that the native client does not know."""
+    env = os.environ
+    url = env["BEADS_HUB_URL"]
+    project = env["BEADS_HUB_PROJECT"]
+    if not project:
+        target = json.loads((Path(env["BEADS_DIR"]) / "http_target.json").read_text())
+        if target["url"].rstrip("/") != url:
+            raise ValueError("Space mismatch")
+        project = target.get("expect_project_id")
+    ca = env.get("BEADS_HUB_CA_FILE")
+    token = Path(env["BEADS_HUB_TOKEN_FILE"]).read_text().strip()
+    return subprocess.run([
+        "curl", "-qfsS", *(["--cacert", ca] if ca else []), "--max-time", "20", "-H", "@-",
+        *(["-H", f"Bd-Project-Id: {project}"] if project else []), url + "/v0/beads/" + path
+    ], input=f"Authorization: Bearer {token}\n", text=True, capture_output=True, check=True)
+
+
+def show_history(args):
+    import argparse
+    parser = argparse.ArgumentParser(prog="dibs history", description=(
+        "Show who changed a task and when, newest first. Labels, status and closing include the value when "
+        "the hub recorded one. Other edits record only that they happened."))
+    parser.add_argument("id")
+    parser.add_argument("--limit", type=int, default=50, help="newest events to show, 1 to 200 (default 50)")
+    parser.add_argument("--events", action="store_true", help="accepted for bd; events are always shown")
+    parser.add_argument("--json", action="store_true")
+    options = parser.parse_args(args)
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}", options.id):
+        parser.error("invalid task id")
+    if not 1 <= options.limit <= 200:
+        parser.error("--limit must be from 1 to 200")
+    try:
+        result = hub_read(f"issues/{options.id}/history?limit={options.limit}")
+        data = json.loads(result.stdout)
+        if options.json:
+            print(result.stdout.strip())
+            return 0
+        for item in data["items"]:
+            value = " -> ".join(str(item[key]) for key in ("from", "to") if key in item)
+            line = "  ".join(filter(None, (item["at"], item["actor"], item["event"], value, item.get("comment"))))
+            print(" ".join(line.splitlines()))
+        if data["truncated"]:
+            print(f"Older events are not shown. Raise --limit (now {options.limit}, at most 200).")
+    except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
+        print(f"Cannot read the history of {options.id}. Check the id with dibs show, then hub availability and "
+              "version.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def show_activity(args):
     from urllib.parse import urlencode
     import argparse
@@ -1509,21 +1560,8 @@ def show_activity(args):
     options = parser.parse_args(args)
     query = urlencode([(key, label) for key in ("label", "label_any")
                        for group in getattr(options, key) for label in group.split(",")])
-    env = os.environ
     try:
-        url = env["BEADS_HUB_URL"]
-        project = env["BEADS_HUB_PROJECT"]
-        if not project:
-            target = json.loads((Path(env["BEADS_DIR"]) / "http_target.json").read_text())
-            if target["url"].rstrip("/") != url:
-                raise ValueError("Space mismatch")
-            project = target.get("expect_project_id")
-        ca = env.get("BEADS_HUB_CA_FILE")
-        token = Path(env["BEADS_HUB_TOKEN_FILE"]).read_text().strip()
-        result = subprocess.run([
-            "curl", "-qfsS", *(["--cacert", ca] if ca else []), "--max-time", "20", "-H", "@-",
-            *(["-H", f"Bd-Project-Id: {project}"] if project else []), url + "/v0/beads/activity" + ("?" + query if query else "")
-        ], input=f"Authorization: Bearer {token}\n", text=True, capture_output=True, check=True)
+        result = hub_read("activity" + ("?" + query if query else ""))
         data = json.loads(result.stdout)
         if options.json:
             print(result.stdout.strip())
@@ -1558,6 +1596,8 @@ def show_activity(args):
 def main(machine, binary, args):
     if args[:1] == ["activity"]:
         return show_activity(args[1:])
+    if args[:1] == ["history"]:
+        return show_history(args[1:])
     try:
         process, ancestor_tool = owner(os.getppid(), processes("-ax"), caller=os.environ.get("BEADS_CALLER"),
                                        pickup_pid=os.environ.get("DIBS_PICKUP_PID"))
