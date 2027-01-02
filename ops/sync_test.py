@@ -31,7 +31,7 @@ REQUIRED = {"validation"}
 
 def pr(**changes):
     base = {"number": 7, "title": "Fix it", "url": "https://github.com/o/r/pull/7", "isDraft": False,
-            "mergeable": "MERGEABLE", "reviewDecision": "", "updatedAt": QUIET, "headRefName": "fix/it",
+            "mergeable": "MERGEABLE", "reviewDecision": "", "updatedAt": QUIET, "headRefName": "fix/it", "baseRefName": "main",
             "statusCheckRollup": [{"name": "validation", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
     return dict(base, **changes)
 
@@ -496,7 +496,7 @@ class AutoMerge(unittest.TestCase):
     def run_with(self, prs, apply, refuse=()):
         """Arming mechanics, with a repo that has required checks and no review gate."""
         sync.REVIEWED_REPOS = ()
-        hub = Hub(prs=prs)
+        hub = Hub(prs=[{"baseRefName": "main", **pr} for pr in prs])
         sync.command = hub
         real_arm = sync.arm
         def arm(repo, number):
@@ -522,6 +522,13 @@ class AutoMerge(unittest.TestCase):
         enabled, hub = self.run_with(prs, apply=True)
         self.assertEqual(enabled, [7])
         self.assertEqual(hub.writes, [("gh", "pr", "merge")])
+
+    def test_a_stacked_pr_waits_until_it_targets_main(self):
+        # onemore#3994 merged into its unprotected base 15 s after opening, with no checks or review.
+        stacked = {"number": 7, "isDraft": False, "autoMergeRequest": None, "baseRefName": "feature"}
+        enabled, hub = self.run_with([stacked, dict(stacked, number=8, baseRefName="main")], apply=True)
+        self.assertEqual(enabled, [8], "Only main has required checks: never arm a PR based on another branch")
+        self.assertEqual(len(hub.writes), 1)
 
     def test_armed_squash_recovery_requires_a_clean_checked_head_on_main(self):
         ready = pr(autoMergeRequest={"mergeMethod": "SQUASH"}, baseRefName="main",
