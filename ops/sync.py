@@ -1426,7 +1426,7 @@ def auto_merge(repo, apply, waiting_days=()):
     enabled = []
     turn_taken = False
     for pr in prs:
-        if pr["isDraft"] or (hub and pr["baseRefName"] != "main"):
+        if pr["isDraft"] or pr["baseRefName"] != "main":
             continue
         if hub and (pr["mergeStateStatus"] == "DIRTY" or pr["reviewDecision"] == "CHANGES_REQUESTED"):
             continue
