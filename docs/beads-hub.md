@@ -910,15 +910,15 @@ user's `~/.local/bin`. Enroll it once with write access, as
 
 ## Wake an agent for its handoffs
 
-`beads-hub-handoff-wake.timer` checks for open, unclaimed beads labelled
-`handoff-<agent>` and POSTs `{"label", "ids"}` to that agent's webhook. The
-agent then reads and claims the beads with its own `dibs` credentials, so the
-payload carries no bead content and no secret. A bead still unclaimed and
-unanswered an hour later is sent again, and a failed webhook is retried on the
-next run. A bead the agent has already answered, or that is blocked or waiting
-on a person, is left alone until a follow-up from someone else, a cleared gate,
-or a reopen. Configure `~/.config/beads-hub/handoff-wake.json` (mode 600; the
-URL and any key are the only secrets):
+`beads-hub-handoff-wake.timer` checks for open, unclaimed, unblocked beads
+labelled `handoff-<agent>` and POSTs `{"label", "ids"}` to that agent's webhook.
+The agent then reads and claims the beads with its own `dibs` credentials, so
+the payload carries no bead content and no secret. A bead still unclaimed an
+hour later is sent again, and a failed webhook is retried on the next run.
+Configure `~/.config/beads-hub/handoff-wake.json` (mode 600; the URL and any key
+are the only secrets). An agent that has finished a handoff must close it, and
+one that needs a person must raise a gate: a comment alone leaves the bead
+waiting, so it is sent again:
 
 ```json
 {
@@ -932,7 +932,7 @@ URL and any key are the only secrets):
 
 | Field      | Required | Meaning                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ---------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `label`    | Yes      | Wake for open, unclaimed beads with this label, such as `handoff-example`. A bead this agent has already answered is sent again only after a follow-up from someone else, a cleared gate, or a reopen. Set `filed_by` to the agent's machine name so its own comments are recognised.                                                                                                                           |
+| `label`    | Yes      | Wake for open, unclaimed, unblocked beads with this label, such as `handoff-example`.                                                                                                                                                                                                                                                                                                                           |
 | `url`      | Yes      | HTTPS webhook the hub POSTs `{"label", "ids"}` to. Secret.                                                                                                                                                                                                                                                                                                                                                      |
 | `bearer`   | No       | Key sent as `Authorization: Bearer <bearer>`, for receivers that need one. Secret.                                                                                                                                                                                                                                                                                                                              |
 | `filed_by` | No       | This agent's machine name in Dibs. Set it to also POST `{"label", "ids", "event": "closed"}` when another machine closes a `handoff-*` bead this one filed, and `{"label", "ids", "event": "commented", "comments": [{"bead", "comment", "machine"}]}` when another machine comments on an unfinished one that it filed or that has its label. The machine is the one the hub recorded. The text is never sent. |

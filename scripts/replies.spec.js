@@ -161,6 +161,8 @@ test('a webhook that stays down is retried, reported once in notes and costs no 
       writes.push(JSON.parse(String(init.body)));
       return Response.json({});
     }
+    if (u.pathname.endsWith('/ready'))
+      return Response.json({ has_more: false, items: [] });
     if (u.pathname.endsWith('/issues'))
       return Response.json({
         has_more: false,
@@ -231,6 +233,8 @@ test('a comment waiting on an agent that stopped checking is noted once, an igno
       notes.push(JSON.parse(String(init.body)).patch.append_notes);
       return Response.json({});
     }
+    if (u.pathname.endsWith('/ready'))
+      return Response.json({ has_more: false, items: [] });
     if (u.pathname.endsWith('/issues'))
       return Response.json({
         has_more: false,

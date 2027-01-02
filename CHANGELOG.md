@@ -91,11 +91,8 @@ what counts as the public interface.
 
 ### Fixed
 
-- The handoff wake no longer re-sends a bead the agent has already answered
-  after its claim lapses, and it stays quiet while the bead is blocked or
-  waiting on a person. A follow-up from someone else, a cleared gate, or a
-  reopen still wakes the agent. A timestamp-only `handoff-wake.json` state file
-  is read as before.
+- The handoff wake no longer sends a bead that is blocked, such as one waiting
+  on a human gate. The agent is woken when the blocker closes.
 - `review_exempt_authors` in `ops.json` exempts a pull request from Codex review
   only while GitHub vouches that every commit is by that author. A commit pushed
   by anyone else, or a merge of the base branch, now needs a review, and
