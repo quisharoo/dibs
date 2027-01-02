@@ -45,7 +45,7 @@ test('wakes once per unclaimed handoff, resends after an hour, retries a failed 
     const u = String(url);
     if (u.startsWith('http://127.0.0.1')) {
       assert.match(u, /label=handoff-grokbot/);
-      assert.match(u, /status=open/);
+      assert.match(u, /\/v0\/beads\/ready\?/);
       return Response.json({ has_more: false, items });
     }
     assert.equal(u, 'https://bot.test/wake');
@@ -83,6 +83,38 @@ test('wakes once per unclaimed handoff, resends after an hour, retries a failed 
   assert.ok(
     !('handoff-grokbot:a' in JSON.parse(await readFile(stateFile, 'utf8')))
   );
+});
+
+test('a blocked handoff is quiet, then wakes as soon as its blocker closes', async (t) => {
+  const { directory, stateFile } = await setup(t);
+  await writeFile(
+    join(directory, 'handoff-wake.json'),
+    JSON.stringify({
+      targets: [{ label: 'handoff-grokbot', url: 'https://bot.test/wake' }]
+    })
+  );
+  const bead = { id: 'a', status: 'open', assignee: null };
+  let blocked = false;
+  let clock = 0;
+  // Like the core: a blocked bead stays `open` and only /ready leaves it out.
+  /** @type {typeof fetch} */
+  const send = async (url) => {
+    const u = new URL(String(url));
+    if (u.hostname !== '127.0.0.1') return new Response(null);
+    const hidden = blocked && u.pathname.endsWith('/ready');
+    return Response.json({ has_more: false, items: hidden ? [] : [bead] });
+  };
+  const run = () =>
+    handoffWake({ directory, stateFile, send, now: () => clock });
+
+  assert.equal(await run(), 1);
+  blocked = true;
+  clock = RESEND_MS;
+  assert.equal(await run(), 0, 'no hourly resend while blocked');
+  blocked = false;
+  clock += 60_000;
+  assert.equal(await run(), 1, 'woken on the next run after the gate closes');
+  assert.equal(await run(), 0);
 });
 
 test('sends the bearer key when a target has one', async (t) => {
@@ -176,7 +208,7 @@ test('tells the filer once when another machine closes its handoff', async (t) =
   const send = async (url, init) => {
     const u = new URL(String(url));
     if (u.hostname === '127.0.0.1') {
-      if (u.searchParams.get('status') === 'open')
+      if (u.pathname.endsWith('/ready') || u.searchParams.has('label_pattern'))
         return Response.json({ has_more: false, items: [] });
       assert.equal(
         u.searchParams.get('closed_after'),

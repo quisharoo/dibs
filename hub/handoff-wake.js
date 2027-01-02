@@ -29,7 +29,7 @@ const label = z
   .string()
   .regex(/^handoff-[a-z0-9-]+$/)
   .describe(
-    'Wake for open, unclaimed beads with this label, such as `handoff-example`.'
+    'Wake for open, unclaimed, unblocked beads with this label, such as `handoff-example`.'
   );
 // The one definition of handoff-wake.json. docs/beads-hub.md shows its fields
 // from these descriptions (scripts/docs-gen.js), so describe a new field here.
@@ -179,15 +179,15 @@ export async function handoffWake({
   /** @type {Record<string, number>} */
   const next = {};
   let sent = 0;
+  // The ready list leaves out blocked beads, so one waiting on a gate is quiet
+  // and wakes its agent once the gate closes.
   // Read every list before the first POST, so a core failure cannot lose the
   // record of a wake already sent.
   const waits = [];
   for (const target of targets) {
     const { label } = target;
     const result = await send(
-      core +
-        '/v0/beads/issues?status=open&limit=1000&label=' +
-        encodeURIComponent(label),
+      core + '/v0/beads/ready?limit=1000&label=' + encodeURIComponent(label),
       {
         headers: { Authorization: 'Bearer ' + token },
         redirect: 'error',
