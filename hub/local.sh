@@ -202,7 +202,7 @@ start_local() {
 
   step 'starting the gateway'
   node --disable-warning=ExperimentalWarning "$hub/local-gateway.js" "$work/config" "$project" "$gateway_port" \
-    "http://127.0.0.1:$core_port" > "$work/gateway.log" 2>&1 &
+    "http://127.0.0.1:$core_port" "$client_bin" "$work/workspace" > "$work/gateway.log" 2>&1 &
   wait_port gateway "$gateway_port" "$work/gateway.log"
 
   step 'checking an authenticated ready query'

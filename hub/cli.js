@@ -7,6 +7,7 @@ import { activity, activityFilters } from './activity.js';
 import { authenticate } from './automation.js';
 import { readTokenFile } from './cache.js';
 import { ClaimConflict, guardClaim } from './claim-guard.js';
+import { historyLimit, historyReader } from './history.js';
 import { bearerToken } from './http.js';
 import { FORGED_ANSWER, forgesAnswer } from './inbox.js';
 import { inheritLabels } from './inherit-labels.js';
@@ -24,6 +25,7 @@ import {
 } from './policy.js';
 
 /** @import { Express } from 'express' */
+/** @import { ReadHistory } from './history.js' */
 
 // Match the raw request target before URL normalization. No wildcard proxy.
 const key = '[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}';
@@ -69,6 +71,8 @@ const routes = Object.entries({
   pattern: new RegExp('^' + pattern.replace('{}', key) + '$'),
   operation
 }));
+
+const historyPath = new RegExp('^/v0/beads/issues/(' + key + ')/history$');
 
 export const cliTools = routes.map((route) => route.operation);
 /** Operations that only read: the GET routes. */
@@ -281,18 +285,21 @@ const payload = z.record(z.string(), z.unknown());
  * @param {string} project
  * @param {typeof fetch} [send]
  * @param {string} [core] - Core base URL; the contract test runs its own.
+ * @param {ReadHistory} [history]
  */
 export function mountCli(
   app,
   directory,
   project,
   send = fetch,
-  core = 'http://127.0.0.1:18131'
+  core = 'http://127.0.0.1:18131',
+  history = historyReader('work')
 ) {
   mountGateway(app, directory, send, {
     mount: '/v0/beads',
     project,
     core,
+    history,
     token: join(directory, 'gateway-token'),
     space: 'work',
     scopes: (identity) => identity.tools,
@@ -308,12 +315,20 @@ export function mountCli(
  * @param {string} directory
  * @param {CliSpace} space
  * @param {typeof fetch} [send]
+ * @param {ReadHistory} [history]
  */
-export function mountSpaceCli(app, directory, space, send = fetch) {
+export function mountSpaceCli(
+  app,
+  directory,
+  space,
+  send = fetch,
+  history = historyReader(space.name)
+) {
   mountGateway(app, directory, send, {
     mount: '/' + space.name + '/v0/beads',
     project: space.project,
     core: space.core,
+    history,
     token: space.token,
     space: space.name,
     scopes: (identity) =>
@@ -334,7 +349,7 @@ export function mountSpaceCli(app, directory, space, send = fetch) {
  * @param {Express} app
  * @param {string} directory
  * @param {typeof fetch} send
- * @param {{mount: string, project: string, core: string, token: string, space: string, scopes: (identity: {tools: string[], grants?: Record<string, string[]>}) => string[], denied: (operation: string, actor: string) => string}} options
+ * @param {{mount: string, project: string, core: string, history: ReadHistory, token: string, space: string, scopes: (identity: {tools: string[], grants?: Record<string, string[]>}) => string[], denied: (operation: string, actor: string) => string}} options
  */
 function mountGateway(app, directory, send, options) {
   const { project, core } = options;
@@ -369,13 +384,20 @@ function mountGateway(app, directory, send, options) {
       req.method === 'GET' &&
       path === prefix + 'activity' &&
       !target.includes('#');
+    // Served here, not by core. Whoever may show a bead may read its history.
+    const historyOf =
+      req.method === 'GET' && !target.includes('#')
+        ? historyPath.exec(path)?.[1]
+        : undefined;
     const operation = snapshot
       ? 'issues.list'
-      : path.startsWith(prefix) &&
-        !target.includes('#') &&
-        routes.find((route) =>
-          route.pattern.test(req.method + ' ' + path.slice(prefix.length))
-        )?.operation;
+      : historyOf
+        ? 'issues.get'
+        : path.startsWith(prefix) &&
+          !target.includes('#') &&
+          routes.find((route) =>
+            route.pattern.test(req.method + ' ' + path.slice(prefix.length))
+          )?.operation;
     if (!operation || !tools.includes(operation))
       return refuse(
         res,
@@ -633,6 +655,25 @@ function mountGateway(app, directory, send, options) {
         );
         return res.set('Cache-Control', 'no-store').json(summary);
       }
+      let limit;
+      if (historyOf) {
+        const query = new URLSearchParams(target.slice(path.length));
+        const parsed = historyLimit.safeParse(query.get('limit') ?? undefined);
+        if (
+          !parsed.success ||
+          query.getAll('limit').length > 1 ||
+          Array.from(query.keys()).some((name) => name !== 'limit')
+        )
+          return refuse(
+            res,
+            400,
+            'invalid_argument',
+            'Use only limit, from 1 to 200.'
+          );
+        limit = parsed.data;
+        // Core decides whether the bead exists, and refuses as show does.
+        target = '/v0/beads/issues/' + historyOf;
+      }
       const result = await send(core + target, {
         method: req.method,
         body,
@@ -665,6 +706,23 @@ function mountGateway(app, directory, send, options) {
           actor,
           new URLSearchParams(target.slice(path.length))
         ).catch((error) => console.error('Pickup not recorded: %s', error));
+
+      if (historyOf && limit && result.ok) {
+        await result.body?.cancel();
+        let found;
+        try {
+          found = await options.history(historyOf, limit);
+        } catch {
+          console.error('actor=%s history_read_failed', actor);
+          return refuse(
+            res,
+            503,
+            'db_unavailable',
+            'This hub cannot read history now. Nothing was changed.'
+          );
+        }
+        return res.set('Cache-Control', 'no-store').json(found);
+      }
 
       res
         .status(result.status)

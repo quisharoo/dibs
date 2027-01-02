@@ -11,6 +11,12 @@ what counts as the public interface.
 
 ## Unreleased
 
+### Added
+
+- `dibs history <id>` works on connected machines: who changed a task and when,
+  with values for labels, status and closing where recorded. Anyone who may show
+  a task may read it. It no longer needs a login on the hub host (hub-3lzw4).
+
 ### Changed
 
 - PRs dispatched from text outsiders can write no longer wait as drafts for the
