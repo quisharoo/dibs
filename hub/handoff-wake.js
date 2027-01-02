@@ -13,6 +13,7 @@ import { readPickups } from './pickups.js';
 import {
   machineOf,
   noteWaiting,
+  pendingReplies,
   readNoted,
   readStore,
   wakeForReplies
@@ -22,14 +23,17 @@ import {
 // shorter than this loses none.
 export const CLOSED_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-// Re-send a handoff nobody has claimed, so one lost webhook cannot lose it.
+// Re-send a handoff nobody has claimed or answered, so one lost webhook
+// cannot lose it.
 export const RESEND_MS = 60 * 60 * 1000;
+
+const UNFINISHED = ['open', 'in_progress', 'blocked', 'deferred'];
 
 const label = z
   .string()
   .regex(/^handoff-[a-z0-9-]+$/)
   .describe(
-    'Wake for open, unclaimed beads with this label, such as `handoff-example`.'
+    "Wake for open, unclaimed beads with this label, such as `handoff-example`. A bead this agent has already answered is sent again only after a follow-up from someone else, a cleared gate, or a reopen. Set `filed_by` to the agent's machine name so its own comments are recognised."
   );
 // The one definition of handoff-wake.json. docs/beads-hub.md shows its fields
 // from these descriptions (scripts/docs-gen.js), so describe a new field here.
@@ -110,6 +114,31 @@ const issues = z.object({
   )
 });
 
+const comment = z.object({
+  id: z.string(),
+  author: z.string(),
+  created_at: z.string()
+});
+const dependency = z.object({
+  id: z.string().optional(),
+  status: z.string(),
+  await_type: z.string().nullish(),
+  dependency_type: z.string().optional(),
+  type: z.string().optional()
+});
+const detail = z.object({
+  id: z.string(),
+  comments: z.array(comment).nullish(),
+  dependencies: z.array(dependency).nullish()
+});
+const wakeRecord = z.object({
+  sent: z.number().optional(),
+  seen: z.array(z.string()).default([]),
+  gated: z.boolean().default(false),
+  claimed: z.boolean().default(false),
+  closedAt: z.number().optional()
+});
+
 const closedIssues = z.object({
   has_more: z.boolean(),
   items: z.array(
@@ -145,9 +174,58 @@ async function save(file, value) {
 }
 
 /**
+ * State written before answered handoffs were remembered is a timestamp.
+ *
+ * @param {unknown} value
+ * @returns {{sent?: number, seen: string[], gated: boolean, claimed: boolean, closedAt?: number}}
+ */
+function readRecord(value) {
+  if (typeof value === 'number')
+    return { sent: value, seen: [], gated: false, claimed: false };
+  const parsed = wakeRecord.safeParse(value);
+  if (parsed.success) return parsed.data;
+  return { seen: [], gated: false, claimed: false };
+}
+
+/**
+ * @param {{label: string, filed_by?: string}} target
+ * @returns {string} Machine whose comments count as this agent's answer.
+ */
+function agentOf(target) {
+  return target.filed_by ?? target.label.slice('handoff-'.length);
+}
+
+/**
+ * @param {z.infer<typeof detail>} bead
+ * @returns {boolean} True while an open blocker or human gate holds the bead.
+ */
+function heldByGate(bead) {
+  return (bead.dependencies ?? []).some((d) => {
+    const kind = d.dependency_type ?? d.type;
+    return kind === 'blocks' && d.status !== 'closed';
+  });
+}
+
+/**
+ * Drop empty fields so a migrated timestamp-only record stays small.
+ *
+ * @param {{sent?: number, seen: string[], gated: boolean, claimed?: boolean, closedAt?: number}} record
+ */
+function storeRecord(record) {
+  /** @type {{sent?: number, seen?: string[], gated?: boolean, claimed?: boolean, closedAt?: number}} */
+  const stored = {};
+  if (record.sent !== undefined) stored.sent = record.sent;
+  if (record.seen.length) stored.seen = record.seen;
+  if (record.gated) stored.gated = true;
+  if (record.claimed) stored.claimed = true;
+  if (record.closedAt !== undefined) stored.closedAt = record.closedAt;
+  return stored;
+}
+
+/**
  * @param {object} options
  * @param {string} options.directory - Hub configuration directory.
- * @param {string} options.stateFile - `label:id` to when it was last sent.
+ * @param {string} options.stateFile - `label:id` to the last wake, comments already seen, and whether a gate held it. A timestamp is the older form.
  * @param {string} [options.core]
  * @param {typeof fetch} [options.send]
  * @param {() => number} [options.now]
@@ -174,56 +252,197 @@ export async function handoffWake({
   const token = (
     await readFile(join(directory, 'gateway-token'), 'utf8')
   ).trim();
-  /** @type {Record<string, number>} */
+  /** @type {Record<string, unknown>} */
   const previous = (await readJson(stateFile)) ?? {};
-  /** @type {Record<string, number>} */
+  /** @type {Record<string, unknown>} */
   const next = {};
   let sent = 0;
-  // Read every list before the first POST, so a core failure cannot lose the
-  // record of a wake already sent.
+  // Read every list and bead before the first POST, so a core failure cannot
+  // lose the record of a wake already sent.
   const waits = [];
   for (const target of targets) {
     const { label } = target;
-    const result = await send(
-      core +
-        '/v0/beads/issues?status=open&limit=1000&label=' +
-        encodeURIComponent(label),
-      {
-        headers: { Authorization: 'Bearer ' + token },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000)
-      }
-    );
+    const query = new URLSearchParams({
+      limit: '1000',
+      label
+    });
+    for (const status of UNFINISHED) query.append('status', status);
+    const result = await send(core + '/v0/beads/issues?' + query, {
+      headers: { Authorization: 'Bearer ' + token },
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000)
+    });
     if (!result.ok)
       throw new Error('Core refused the handoff list: ' + result.status);
     const list = issues.parse(await result.json());
-    if (list.has_more) throw new Error('Over 1000 open ' + label + ' beads');
-    const open = list.items.filter((i) => i.status === 'open' && !i.assignee);
-    waits.push({ target, waiting: open.map((i) => i.id) });
+    if (list.has_more)
+      throw new Error('Over 1000 unfinished ' + label + ' beads');
+    const unfinished = list.items.filter((i) => UNFINISHED.includes(i.status));
+    const closedQuery = new URLSearchParams({
+      status: 'closed',
+      limit: '1000',
+      closed_after: new Date(now() - CLOSED_WINDOW_MS).toISOString(),
+      label
+    });
+    /** @type {string[]} */
+    let closed = [];
+    try {
+      const closedResult = await send(
+        core + '/v0/beads/issues?' + closedQuery,
+        {
+          headers: { Authorization: 'Bearer ' + token },
+          redirect: 'error',
+          signal: AbortSignal.timeout(10000)
+        }
+      );
+      if (!closedResult.ok)
+        throw new Error('core answered ' + closedResult.status);
+      const closedList = z
+        .object({
+          has_more: z.boolean(),
+          items: z.array(z.object({ id: z.string() }))
+        })
+        .parse(await closedResult.json());
+      if (closedList.has_more)
+        console.error(
+          'Over 1000 closed ' +
+            label +
+            ' beads in a day; a reopen may be missed'
+        );
+      closed = closedList.items.map((i) => i.id);
+    } catch (error) {
+      console.error('Closed %s handoffs not checked: %s', label, error);
+    }
+    waits.push({ target, unfinished, closed });
   }
   // Together, so webhooks that hang cannot add up to the unit's time limit.
   await Promise.all(
-    waits.map(async ({ target, waiting }) => {
+    waits.map(async ({ target, unfinished, closed }) => {
       const { label } = target;
+      const machine = agentOf(target);
+      const mine = (/** @type {string} */ author) =>
+        machineOf(author) === machine;
       // One bead can wait for several agents, so remember each wake by label.
       // State written before that is keyed by the bare id.
       const key = (/** @type {string} */ id) => label + ':' + id;
-      const last = (/** @type {string} */ id) =>
+      const previousOf = (/** @type {string} */ id) =>
         previous[key(id)] ?? previous[id];
-      const due = waiting.filter(
-        (id) => last(id) === undefined || now() - last(id) >= RESEND_MS
-      );
-      for (const id of waiting) if (!due.includes(id)) next[key(id)] = last(id);
+      const unfinishedIds = new Set(unfinished.map((i) => i.id));
+      /** @type {Map<string, z.infer<typeof detail>>} */
+      const details = new Map();
+      /** @type {string[]} */
+      const due = [];
+      for (const item of unfinished) {
+        const rec = readRecord(previousOf(item.id));
+        const claimed = item.status === 'in_progress' || Boolean(item.assignee);
+        if (claimed || item.status === 'deferred') {
+          next[key(item.id)] = storeRecord({
+            ...rec,
+            claimed: claimed || rec.claimed,
+            closedAt: undefined
+          });
+          continue;
+        }
+        if (item.status === 'blocked') {
+          next[key(item.id)] = storeRecord({
+            ...rec,
+            gated: true,
+            closedAt: undefined
+          });
+          continue;
+        }
+        const bead = detail.parse(
+          await request(
+            'GET',
+            '/issues/' + encodeURIComponent(item.id) + '?include_comments=true'
+          )
+        );
+        details.set(item.id, bead);
+        const comments = bead.comments ?? [];
+        const gated = heldByGate(bead);
+        if (gated) {
+          next[key(item.id)] = storeRecord({
+            ...rec,
+            gated: true,
+            closedAt: undefined
+          });
+          continue;
+        }
+        const answered = comments.some((c) => mine(c.author));
+        const pending = pendingReplies(comments, mine, rec.seen, '');
+        const reopened = rec.closedAt !== undefined;
+        const gateCleared = rec.gated;
+        const lastOwn = comments
+          .filter((c) => mine(c.author))
+          .map((c) => Date.parse(c.created_at))
+          .sort((a, b) => a - b)
+          .at(-1);
+        // A comment after the last wake means this delivery was taken up.
+        const answeredThisWake =
+          lastOwn !== undefined &&
+          rec.sent !== undefined &&
+          lastOwn >= rec.sent;
+        const missed =
+          rec.sent === undefined
+            ? !answered
+            : now() - rec.sent >= RESEND_MS && !answeredThisWake;
+        const abandoned = rec.claimed && !answered;
+        const wake = reopened
+          ? true
+          : gateCleared
+            ? true
+            : pending.length > 0 && answered
+              ? true
+              : abandoned || missed;
+        if (wake) due.push(item.id);
+        else
+          next[key(item.id)] = storeRecord({
+            sent: rec.sent,
+            seen: answered ? comments.map((c) => c.id) : rec.seen,
+            gated: false,
+            claimed: false
+          });
+      }
+      const remembered = new Set([
+        ...closed,
+        ...Object.keys(previous).flatMap((stored) => {
+          if (stored.startsWith(label + ':'))
+            return [stored.slice(label.length + 1)];
+          if (
+            !stored.includes(':') &&
+            previous[label + ':' + stored] === undefined
+          )
+            return [stored];
+          return [];
+        })
+      ]);
+      for (const id of remembered) {
+        if (unfinishedIds.has(id) || key(id) in next) continue;
+        const rec = readRecord(previousOf(id));
+        const closedAt = rec.closedAt ?? now();
+        if (now() - closedAt < CLOSED_WINDOW_MS)
+          next[key(id)] = storeRecord({ ...rec, closedAt });
+      }
       if (!due.length) return;
       const failure = await deliver(target, label, due);
       if (failure) {
         // Leave them unsent so the next run tries again.
         console.error('%s wake failed: %s', label, failure);
-        for (const id of due)
-          if (last(id) !== undefined) next[key(id)] = last(id);
+        for (const id of due) {
+          const raw = previousOf(id);
+          if (raw !== undefined) next[key(id)] = raw;
+        }
         return;
       }
-      for (const id of due) next[key(id)] = now();
+      for (const id of due) {
+        const comments = details.get(id)?.comments ?? [];
+        next[key(id)] = storeRecord({
+          sent: now(),
+          seen: comments.map((c) => c.id),
+          gated: false,
+          claimed: false
+        });
+      }
       sent += due.length;
       console.info('woke %s ids=%s', label, due.join(','));
     })

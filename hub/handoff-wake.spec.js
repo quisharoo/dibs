@@ -3,7 +3,28 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { RESEND_MS, handoffWake } from './handoff-wake.js';
+import { CLOSED_WINDOW_MS, RESEND_MS, handoffWake } from './handoff-wake.js';
+
+/**
+ * Core stand-in: unfinished lists, closed lists, and one bead with comments.
+ *
+ * @param {() => object[]} items
+ * @param {() => object[]} [closed]
+ * @param {(id: string) => object} [detail]
+ */
+function coreLists(items, closed = () => [], detail) {
+  return (/** @type {URL} */ u) => {
+    if (u.pathname.endsWith('/issues')) {
+      const rows =
+        u.searchParams.get('status') === 'closed' ? closed() : items();
+      return Response.json({ has_more: false, items: rows });
+    }
+    const id = decodeURIComponent(u.pathname.split('/').at(-1) ?? '');
+    return Response.json(
+      detail?.(id) ?? { id, comments: [], dependencies: [] }
+    );
+  };
+}
 
 /** @param {import('node:test').TestContext} t */
 async function setup(t) {
@@ -44,9 +65,15 @@ test('wakes once per unclaimed handoff, resends after an hour, retries a failed 
   const send = async (url, init) => {
     const u = String(url);
     if (u.startsWith('http://127.0.0.1')) {
-      assert.match(u, /label=handoff-grokbot/);
-      assert.match(u, /status=open/);
-      return Response.json({ has_more: false, items });
+      const parsed = new URL(u);
+      if (
+        parsed.pathname.endsWith('/issues') &&
+        parsed.searchParams.get('status') !== 'closed'
+      ) {
+        assert.match(u, /label=handoff-grokbot/);
+        assert.match(u, /status=open/);
+      }
+      return coreLists(() => items)(parsed);
     }
     assert.equal(u, 'https://bot.test/wake');
     const body = JSON.parse(String(init?.body));
@@ -81,6 +108,11 @@ test('wakes once per unclaimed handoff, resends after an hour, retries a failed 
   assert.ok('handoff-grokbot:a' in state);
   await run();
   assert.ok(
+    JSON.parse(await readFile(stateFile, 'utf8'))['handoff-grokbot:a'].closedAt
+  );
+  clock = RESEND_MS + CLOSED_WINDOW_MS;
+  await run();
+  assert.ok(
     !('handoff-grokbot:a' in JSON.parse(await readFile(stateFile, 'utf8')))
   );
 });
@@ -106,10 +138,9 @@ test('sends the bearer key when a target has one', async (t) => {
   const send = async (url, init) => {
     const u = String(url);
     if (u.startsWith('http://127.0.0.1'))
-      return Response.json({
-        has_more: false,
-        items: [{ id: 'a', status: 'open', assignee: null }]
-      });
+      return coreLists(() => [{ id: 'a', status: 'open', assignee: null }])(
+        new URL(u)
+      );
     auth[u] = new Headers(init?.headers).get('authorization');
     return new Response(null, { status: 200 });
   };
@@ -176,16 +207,22 @@ test('tells the filer once when another machine closes its handoff', async (t) =
   const send = async (url, init) => {
     const u = new URL(String(url));
     if (u.hostname === '127.0.0.1') {
-      if (u.searchParams.get('status') === 'open')
+      if (
+        u.pathname.endsWith('/issues') &&
+        u.searchParams.get('status') !== 'closed'
+      )
         return Response.json({ has_more: false, items: [] });
-      assert.equal(
-        u.searchParams.get('closed_after'),
-        '2026-01-01T00:00:00.000Z'
-      );
-      return Response.json(
-        { has_more: false, items: closed },
-        { status: coreStatus }
-      );
+      if (u.searchParams.get('status') === 'closed') {
+        assert.equal(
+          u.searchParams.get('closed_after'),
+          '2026-01-01T00:00:00.000Z'
+        );
+        return Response.json(
+          { has_more: false, items: closed },
+          { status: coreStatus }
+        );
+      }
+      return Response.json({ id: 'none', comments: [], dependencies: [] });
     }
     posts.push(JSON.parse(String(init?.body)));
     return new Response(null, { status: hookStatus });
@@ -244,10 +281,9 @@ async function agents(t, waiting) {
     const u = new URL(String(url));
     if (u.hostname === '127.0.0.1') {
       const name = (u.searchParams.get('label') ?? '').slice(8);
-      return Response.json({
-        has_more: false,
-        items: waiting[name].map((id) => ({ id, status: 'open' }))
-      });
+      return coreLists(() =>
+        (waiting[name] ?? []).map((id) => ({ id, status: 'open' }))
+      )(u);
     }
     const name = u.hostname.split('.')[0];
     const reply = await (hooks[name]?.() ?? new Response(null));
@@ -310,4 +346,244 @@ test('state from before wakes were kept by label is not sent again', async (t) =
   await writeFile(stateFile, JSON.stringify({ 1: 0 }));
   assert.deepEqual(await run(60_000), []);
   assert.deepEqual(await run(RESEND_MS), ['a:1'], 'the hour still counts');
+});
+
+/**
+ * One grokbot target, with mutable beads and comments.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {{filed_by?: string}} [options]
+ */
+async function grokbot(t, { filed_by } = {}) {
+  const { directory, stateFile } = await setup(t);
+  await writeFile(
+    join(directory, 'handoff-wake.json'),
+    JSON.stringify({
+      targets: [
+        {
+          label: 'handoff-grokbot',
+          url: 'https://bot.test/wake',
+          ...(filed_by ? { filed_by } : {})
+        }
+      ]
+    })
+  );
+  /** @type {{id: string, status: string, assignee: string | null}[]} */
+  let items = [];
+  /** @type {{id: string, status: string, closed_at?: string, created_by?: string, assignee?: string | null, labels?: string[]}[]} */
+  let closed = [];
+  /** @type {Record<string, {comments?: object[], dependencies?: object[]}>} */
+  const beads = {};
+  /** @type {unknown[]} */
+  const posts = [];
+  const start = Date.parse('2026-01-02T08:00:00Z');
+  let clock = start;
+  /** @type {typeof fetch} */
+  const send = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.hostname === '127.0.0.1')
+      return coreLists(
+        () => items,
+        () => closed,
+        (id) => ({
+          id,
+          comments: beads[id]?.comments ?? [],
+          dependencies: beads[id]?.dependencies ?? []
+        })
+      )(u);
+    posts.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: 200 });
+  };
+  return {
+    stateFile,
+    posts,
+    beads,
+    setItems(/** @type {typeof items} */ next) {
+      items = next;
+    },
+    setClosed(/** @type {typeof closed} */ next) {
+      closed = next;
+    },
+    setClock(/** @type {number} */ offset) {
+      clock = start + offset;
+    },
+    run: () => handoffWake({ directory, stateFile, send, now: () => clock })
+  };
+}
+
+const said = (
+  /** @type {string} */ id,
+  /** @type {string} */ author,
+  /** @type {string} */ at
+) => ({ id, author, created_at: at });
+
+test('does not wake again after the agent answered and the claim lapsed', async (t) => {
+  const bot = await grokbot(t);
+  bot.setItems([{ id: 'hub-19wc.39', status: 'open', assignee: null }]);
+  assert.equal(await bot.run(), 1);
+  assert.deepEqual(bot.posts.at(-1), {
+    label: 'handoff-grokbot',
+    ids: ['hub-19wc.39']
+  });
+
+  bot.setItems([
+    {
+      id: 'hub-19wc.39',
+      status: 'in_progress',
+      assignee: 'grokbot/shell/1'
+    }
+  ]);
+  bot.beads['hub-19wc.39'] = {
+    comments: [said('c1', 'grokbot/shell/1', '2026-01-02T08:00:30Z')]
+  };
+  bot.setClock(60_000);
+  assert.equal(await bot.run(), 0, 'claimed work is left alone');
+
+  bot.setItems([{ id: 'hub-19wc.39', status: 'open', assignee: null }]);
+  bot.setClock(RESEND_MS + 60_000);
+  assert.equal(await bot.run(), 0, 'answered beads stay quiet after reclaim');
+  bot.setClock(2 * RESEND_MS + 60_000);
+  assert.equal(await bot.run(), 0, 'and are not resent on the hour');
+});
+
+test('an answered bead already open is not woken after a deploy with old state', async (t) => {
+  const bot = await grokbot(t);
+  await mkdir(dirname(bot.stateFile), { recursive: true });
+  await writeFile(bot.stateFile, JSON.stringify({}));
+  bot.setItems([{ id: 'hub-19wc.40', status: 'open', assignee: null }]);
+  bot.beads['hub-19wc.40'] = {
+    comments: [said('c1', 'grokbot/shell/1', '2026-01-02T07:00:00Z')]
+  };
+  assert.equal(await bot.run(), 0);
+  assert.deepEqual(bot.posts, []);
+});
+
+test('does not wake a bead blocked on a human gate, then wakes when it clears', async (t) => {
+  const bot = await grokbot(t);
+  bot.setItems([{ id: 'hub-19wc.44', status: 'blocked', assignee: null }]);
+  bot.beads['hub-19wc.44'] = {
+    comments: [said('c1', 'grokbot/shell/1', '2026-01-02T07:30:00Z')],
+    dependencies: [
+      {
+        id: 'hub-nu3ug',
+        status: 'open',
+        dependency_type: 'blocks',
+        await_type: 'human'
+      }
+    ]
+  };
+  assert.equal(await bot.run(), 0, 'gated work waits');
+
+  bot.setItems([{ id: 'hub-19wc.44', status: 'open', assignee: null }]);
+  bot.beads['hub-19wc.44'].dependencies = [
+    {
+      id: 'hub-nu3ug',
+      status: 'closed',
+      dependency_type: 'blocks',
+      await_type: 'human'
+    }
+  ];
+  bot.setClock(60_000);
+  assert.equal(await bot.run(), 1, 'cleared gate is news');
+  assert.deepEqual(bot.posts.at(-1), {
+    label: 'handoff-grokbot',
+    ids: ['hub-19wc.44']
+  });
+  bot.setClock(60_000 + RESEND_MS);
+  assert.equal(
+    await bot.run(),
+    1,
+    'cleared gate is resent if the agent has not answered since'
+  );
+});
+
+test('an open bead waiting on a human gate is not woken', async (t) => {
+  const bot = await grokbot(t);
+  bot.setItems([{ id: 'hub-19wc.44', status: 'open', assignee: null }]);
+  bot.beads['hub-19wc.44'] = {
+    comments: [],
+    dependencies: [
+      {
+        id: 'hub-nu3ug',
+        status: 'open',
+        dependency_type: 'blocks',
+        await_type: 'human'
+      }
+    ]
+  };
+  assert.equal(await bot.run(), 0);
+});
+
+test("a follow-up from another machine wakes once, the agent's own comment does not", async (t) => {
+  const bot = await grokbot(t);
+  bot.setItems([{ id: 'hub-1', status: 'open', assignee: null }]);
+  assert.equal(await bot.run(), 1);
+  bot.beads['hub-1'] = {
+    comments: [said('c1', 'grokbot/shell/1', '2026-01-02T08:00:30Z')]
+  };
+  bot.setClock(60_000);
+  assert.equal(await bot.run(), 0, 'own comment is not a loop');
+
+  bot.beads['hub-1'].comments = [
+    said('c1', 'grokbot/shell/1', '2026-01-02T08:00:30Z'),
+    said('c2', 'hel/owner/1', '2026-01-02T08:01:30Z')
+  ];
+  bot.setClock(120_000);
+  assert.equal(await bot.run(), 1, 'someone else followed up');
+  assert.deepEqual(bot.posts.at(-1), {
+    label: 'handoff-grokbot',
+    ids: ['hub-1']
+  });
+  bot.setClock(180_000);
+  assert.equal(await bot.run(), 0, 'follow-up told once');
+});
+
+test('a reopened handoff wakes again, and a closed event is still sent', async (t) => {
+  const bot = await grokbot(t, { filed_by: 'grokbot' });
+  bot.setItems([{ id: 'hub-2', status: 'open', assignee: null }]);
+  assert.equal(await bot.run(), 1);
+  bot.setItems([]);
+  bot.setClosed([
+    {
+      id: 'hub-2',
+      status: 'closed',
+      closed_at: '2026-01-02T00:00:00Z',
+      created_by: 'grokbot/shell/1',
+      assignee: 'hel/claude/2',
+      labels: ['handoff-claude']
+    }
+  ]);
+  bot.setClock(60_000);
+  assert.equal(await bot.run(), 1, 'filer hears the close');
+  assert.deepEqual(bot.posts.at(-1), {
+    label: 'handoff-grokbot',
+    ids: ['hub-2'],
+    event: 'closed'
+  });
+
+  bot.setClosed([]);
+  bot.setItems([{ id: 'hub-2', status: 'open', assignee: null }]);
+  bot.beads['hub-2'] = {
+    comments: [said('c1', 'grokbot/shell/1', '2026-01-02T08:00:30Z')]
+  };
+  bot.setClock(120_000);
+  assert.equal(await bot.run(), 1, 'reopen is new work');
+  assert.deepEqual(bot.posts.at(-1), {
+    label: 'handoff-grokbot',
+    ids: ['hub-2']
+  });
+});
+
+test('an abandoned claim with no answer is woken again', async (t) => {
+  const bot = await grokbot(t);
+  bot.setItems([{ id: 'hub-3', status: 'open', assignee: null }]);
+  assert.equal(await bot.run(), 1);
+  bot.setItems([
+    { id: 'hub-3', status: 'in_progress', assignee: 'grokbot/shell/1' }
+  ]);
+  bot.setClock(60_000);
+  assert.equal(await bot.run(), 0);
+  bot.setItems([{ id: 'hub-3', status: 'open', assignee: null }]);
+  bot.setClock(120_000);
+  assert.equal(await bot.run(), 1, 'claim lapsed before any answer');
 });
