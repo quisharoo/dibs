@@ -27,9 +27,9 @@ const POLICY = z.strictObject({
   // to an agent that holds the operator's keys.
   dispatch_labels: z.array(z.string().min(1)).optional(),
   dispatch_actors: z.array(z.string().min(1)).optional(),
-  // Machines, such as chat bots, that may add those labels only for work the
-  // owner approves. The gateway adds REVIEW_LABEL to the same write, and
-  // ops-dispatch then opens a draft PR, which never merges itself.
+  // Machines, such as chat bots, that may add those labels only for work that
+  // gets a stricter review. The gateway adds REVIEW_LABEL to the same write, and
+  // its PR then needs Codex's review, and the owner's answer in dangerous areas.
   dispatch_review_actors: z.array(z.string().min(1)).optional(),
   // Machines that may write memories, which every session's prime reads verbatim.
   memory_actors: z.array(z.string().min(1)).optional(),
@@ -117,7 +117,7 @@ function addedLabels(value, inLabels = false) {
 
 /** @typedef {z.output<typeof POLICY>} Policy */
 
-/** Marks work whose PR waits for the owner: EXTERNAL_LABEL in ops/dispatch.py. */
+/** Marks work whose PR gets a stricter review: EXTERNAL_LABEL in ops/dispatch.py. */
 export const REVIEW_LABEL = 'external-input';
 
 /**
@@ -341,7 +341,7 @@ export function refusal(policy, operation, body, machine) {
     dropsReview(body)
   )
     return (
-      `Machine ${machine} may not remove ${REVIEW_LABEL} or replace a label list without it: it keeps dispatched work waiting for the owner. ` +
+      `Machine ${machine} may not remove ${REVIEW_LABEL} or replace a label list without it: it keeps dispatched work under its stricter review. ` +
       'Use --add-label and --remove-label for other labels.'
     );
   if (

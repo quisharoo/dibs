@@ -636,7 +636,7 @@ authorized machine updates them.
 
 If you run dispatch, set `dispatch_labels` and `dispatch_actors` too. Without
 them any machine on the hub can start an agent. `dispatch_review_actors` lets a
-chat bot start one whose PR waits for you. See
+chat bot start one whose PR gets a stricter review. See
 [Who may dispatch](dispatch.md#who-may-dispatch).
 
 Revisit if: acceptance criteria turn into filler ("done when done"), or refusals

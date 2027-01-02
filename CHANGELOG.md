@@ -13,6 +13,11 @@ what counts as the public interface.
 
 ### Changed
 
+- PRs dispatched from text outsiders can write no longer wait as drafts for the
+  owner. Codex must review them whatever paths they change, and ops-sync asks
+  the owner in the inbox only when one touches sign-in, payments, secrets,
+  deployment or the merge checks. They stay drafts in a repository where
+  `codex-review` is not a required check (hub-ylcvt).
 - Harbour leads with what needs you. Every open request shows the time it takes,
   its next step and the link that answers it, including requests on tasks nobody
   has claimed. Boats that need you are large and named by task, and the rest are

@@ -27,7 +27,7 @@ import tempfile
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from dispatch import PARK, PARKED, UNPARK, repository, waiting as dispatch_waiting
+from dispatch import EXTERNAL_LABEL, PARK, PARKED, REVIEW_CHECK, UNPARK, repository, waiting as dispatch_waiting
 
 HOME = Path.home()
 SENTRY = "https://sentry.io/api/0"
@@ -946,7 +946,6 @@ def thread_blockers(repo, number, settled=None, apply=False, *, current=None):
             if findings else [])
 
 
-REVIEW_CHECK = "codex-review"
 STALE_REVIEW = "Codex reviewed an earlier diff. Waiting for review of this head."
 # Codex's answer when the account has no reviews left. It recovers by itself, so this
 # waits and asks again instead of filing work that no agent can do.
@@ -1075,27 +1074,161 @@ def review_scope(repo, base, cache):
     return cache[repo, base]
 
 
-def needs_review(repo, base, head, cache):
-    """Read policy and changes at the exact commits whose verdict we post."""
+def changed_names(repo, base, head):
+    """Every path changed between two exact commits, lower case, or None if unsure."""
     if not base:
-        return True
-    scope = review_scope(repo, base, cache)
-    if scope is None:
-        return True
+        return None
     try:
         # A PR's live file list can change after we read its head. Compare
         # immutable commits instead, treating GitHub's file cap as incomplete.
         comparison = command("gh", "api", f"repos/{repo}/compare/{base}...{head}")
         files = comparison["files"]
         if not files or len(files) >= 300:
-            return True
+            return None
         names = {item["filename"].lower() for item in files}
         names.update(item["previous_filename"].lower() for item in files
                      if "previous_filename" in item or item.get("status") == "renamed")
     except (RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return names
+
+
+def needs_review(repo, base, head, cache):
+    """Read policy and changes at the exact commits whose verdict we post."""
+    scope = review_scope(repo, base, cache) if base else None
+    names = changed_names(repo, base, head) if scope is not None else None
+    if names is None:
         return True
     return (REVIEW_SCOPE in names or "" in names
             or any(fnmatchcase(name, pattern) for name in names for pattern in scope))
+
+
+# Where a mistake by both the worker and Codex costs most. A PR from text outsiders
+# can write lands here only on the owner's answer. Matched in lower case, and `*`
+# crosses folders. Agent instructions count as merge checks: Codex reads them.
+OWNER_AREAS = {
+    "the merge checks": (".github/*", ".claude/*", ".codex/*", ".agents/*", "*agents.md", "*claude.md",
+                         "package.json", "*/package.json", "justfile", "ops/*", "hub/*"),
+    "sign-in": ("*auth*", "*keychain*", "*password*"),
+    "payments": ("*subscription*", "*entitlement*", "*storekit*", "*revenuecat*", "*payment*", "*billing*",
+                 "*purchase*"),
+    "secrets": ("*secret*", "*credential*", ".env*", "*/.env*", "*.xcconfig"),
+    "deployment": ("*deploy*", "*render.yaml", "*dockerfile*", "*fastlane*"),
+}
+# The owner page signs its answers and the hub refuses that signature from every
+# client, so a worker or another agent cannot approve its own change.
+SIGNED_ANSWER = re.compile(r"\(answered by [^()]+\)$")
+MERGE_IT, CLOSE_IT = "Merge it", "Close it"
+
+
+def owner_areas(names):
+    """The dangerous areas these paths touch. Unknown paths count as dangerous."""
+    if names is None:
+        return ["files that could not be listed"]
+    return [area for area, patterns in OWNER_AREAS.items()
+            if any(fnmatchcase(name, pattern) for name in names if not name.startswith("docs/")
+                   for pattern in patterns)]
+
+
+def owner_questions():
+    """Questions this file asked about a PR's head, newest first, as (subject, gate)."""
+    found = []
+    for row in command("bdh", "gate", "list", "--all", "--limit", "0", "--json"):
+        try:
+            details = json.loads(row["description"].split("\n\nReason: ", 1)[1])["details"]
+            subject = next(line for line in details if re.fullmatch(QUESTION_SUBJECT, line))
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError, StopIteration):
+            continue
+        found.append((subject, row))
+    return sorted(found, key=lambda item: item[1].get("created_at") or "", reverse=True)
+
+
+QUESTION_SUBJECT = r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+) at commit ([0-9a-f]+)"
+
+
+def merge_outcome(subject):
+    return f"Merge {subject}."
+
+
+def close_outcome(subject):
+    return f"Drop {subject} and close its task."
+
+
+def owner_verdict(repo, pr, areas, apply):
+    """Ask the owner once about this diff, then follow the signed answer."""
+    number, sha = pr["number"], pr["headRefOid"]
+    subject = f"https://github.com/{repo}/pull/{number} at commit {sha}"
+    for asked, gate in owner_questions():
+        # The description is editable. The owner page copies the chosen outcome
+        # into the protected close reason, so require the exact subject there too.
+        reason = gate.get("close_reason") or ""
+        signature = SIGNED_ANSWER.search(reason)
+        answer = reason[:signature.start()].rstrip() if signature else ""
+        approved = answer == f"Accepted the recommendation: {MERGE_IT}. {merge_outcome(asked)}"
+        if asked != subject:
+            # Taking in main moves the head, not the change: the approval carries
+            # over, as a clean Codex review does.
+            source, other, earlier = re.fullmatch(QUESTION_SUBJECT, asked).groups()
+            if (source, other) == (repo, str(number)) and gate["status"] == "closed" and approved:
+                before = review_patch(repo, pr["baseRefOid"], earlier)
+                after = review_patch(repo, pr["baseRefOid"], sha) if before else None
+                if after and same_patches(repo, before, after):
+                    return "success", f"the owner approved this same change in {gate['id']}"
+            continue
+        if gate["status"] != "closed":
+            return "pending", f"waiting for the owner's answer to {gate['id']}"
+        if reason.startswith("The owner answered."):  # Too long for the reason: the words are in the task.
+            return "failure", f"the owner answered in words, see {gate['id']}"
+        if not signature:
+            continue  # Withdrawn by a client: no one has answered.
+        if approved:
+            return "success", f"Codex found no problems and the owner approved it in {gate['id']}"
+        if answer == f"Owner chose: {CLOSE_IT}. {close_outcome(asked)}":
+            print(f"{repo}#{number}: closing, the owner declined it in {gate['id']}")
+            if apply:
+                command("gh", "pr", "close", str(number), "-R", repo, parse=False)
+            return "failure", f"the owner declined it in {gate['id']}"
+        if answer.startswith((f"Accepted the recommendation: {MERGE_IT}.", f"Owner chose: {CLOSE_IT}.")):
+            continue  # A different subject or a legacy answer without one. Ask again.
+        return "failure", safe(f"{gate['id']}: {reason}")
+    # Dispatch names the branch. The PR's text comes from the worker.
+    bead = re.match(rf"dispatch/({BEAD_ID_PATTERN})-", pr.get("headRefName") or "")
+    if not bead:
+        return "pending", "needs the owner, but its branch names no task to ask on"
+    touched = " and ".join([", ".join(areas[:-1]), areas[-1]] if len(areas) > 1 else areas)
+    plain = lambda text: safe(text, 400).replace("#", "")  # The hub refuses a bare #number here.
+    reason = {
+        "kind": "decision", "authority": "permission",
+        "question": "Merge a fix that touches a sensitive part of the system?",
+        "why": f"It came from a report outsiders can write, and it changes {touched}. "
+               "Codex found no problems and the tests pass.",
+        "you_do": "nothing, just decide",
+        "options": [
+            {"label": MERGE_IT, "outcome": merge_outcome(subject), "recommended": True},
+            {"label": CLOSE_IT, "outcome": close_outcome(subject), "close": "wont_do"}],
+        "details": ["In the worker's words: " + plain((pr.get("body") or "").split("\n\nBead: ")[0]
+                                                      or pr.get("title") or "no description"), subject],
+    }
+    print(f"{repo}#{number}: asking the owner, it touches {touched}")
+    if apply:
+        command("bdh", "gate", "create", "--type=human", "--blocks", bead[1],
+                "--title", f"Sensitive fix in {repo.split('/')[-1]}", "--reason", json.dumps(reason), parse=False)
+    return "pending", "waiting for the owner's answer"
+
+
+def withdraw_questions(apply):
+    """Take back a question whose PR has settled or moved on, so the inbox holds only live ones."""
+    for subject, gate in owner_questions():
+        if gate["status"] == "closed":
+            continue
+        repo, number, sha = re.fullmatch(QUESTION_SUBJECT, subject).groups()
+        pr = command("gh", "pr", "view", number, "-R", repo, "--json", "state,headRefOid")
+        if pr["state"] == "OPEN" and pr["headRefOid"] == sha:
+            continue
+        print(f"withdraw {gate['id']}: {repo}#{number} moved on")
+        if apply:
+            command("bdh", "gate", "resolve", gate["id"], "--reason",
+                    "Withdrawn: the pull request changed or settled.", parse=False)
 
 
 HOOK_PATH = ".claude/hooks/beads-cloud.py"
@@ -1155,12 +1288,12 @@ def only_by(repo, pr, author):
 def review_status(repo, apply, recovery=None):
     """Post Codex's verdict on every open PR's head as the required status
     REVIEW_CHECK, so GitHub enforces it on every merge path (one owner).
-    Returns the PRs waiting for Codex to have review credits again."""
+    Returns the PRs waiting on something that can take days: review credits, or the owner."""
     prs = command("gh", "pr", "list", "-R", repo, "--state", "open", "-L", "200",
                   "--json", "number,headRefOid,baseRefName,baseRefOid,author,headRefName,isCrossRepository,"
-                  "statusCheckRollup")
+                  "statusCheckRollup,labels,title,body,isDraft")
     # One status per commit: PRs sharing a head get the worst verdict among them.
-    verdicts, scopes, required_names, out_of_credits = {}, {}, None, set()
+    verdicts, scopes, required_names, waiting_days = {}, {}, None, set()
     for pr in prs:
         sha, author = pr["headRefOid"], (pr.get("author") or {}).get("login", "")
         base = pr.get("baseRefOid") or pr.get("baseRefName") or "main"
@@ -1171,7 +1304,9 @@ def review_status(repo, apply, recovery=None):
             # An open finding keeps Codex in charge even after the diff leaves the
             # review paths: only its clean re-review of the head resolves the thread
             # (decision 0001), and without one onemore#3450 sat red for a day.
-            required = not generated and (needs_review(repo, pr.get("baseRefOid"), sha, scopes)
+            # Text outsiders can write steered this change, so no path exempts it.
+            external = EXTERNAL_LABEL in {label["name"] for label in pr.get("labels") or []}
+            required = not generated and (external or needs_review(repo, pr.get("baseRefOid"), sha, scopes)
                                           or bool(thread_blockers(repo, pr["number"])))
             if required:
                 blockers, carried = review_blockers(repo, pr["number"], sha, base, apply)
@@ -1185,7 +1320,7 @@ def review_status(repo, apply, recovery=None):
             limited = blockers == [LIMITED_REVIEW]
             stale = limited or blockers == [STALE_REVIEW]
             if limited:
-                out_of_credits.add(pr["number"])
+                waiting_days.add(pr["number"])
             if stale:
                 if not author or author.casefold() != AUTO_MERGE_AUTHOR.casefold():
                     blockers = [(STALE_REVIEW if not limited else "Codex is out of review credits.")
@@ -1201,6 +1336,25 @@ def review_status(repo, apply, recovery=None):
             # Codex skips an exempt author's PR when it opens, so ask once someone else commits to it.
             if pending and not limited and apply and author in REVIEW_EXEMPT and settled(repo, pr, required_checks(repo)):
                 request_review(repo, pr["number"], sha)
+            if external and not blockers:
+                areas = owner_areas(changed_names(repo, pr.get("baseRefOid"), sha))
+                # Marking ready leaves the commit and its required status intact.
+                if areas and pr.get("isDraft"):
+                    verdict = "pending", f"#{pr['number']}: waiting for ready status before asking the owner"
+                elif areas:
+                    if required_names is None:
+                        required_names = required_checks(repo)
+                    if required_checks_pass(pr, required_names - {REVIEW_CHECK}):
+                        try:
+                            state, why = owner_verdict(repo, pr, areas, apply)
+                        except Exception as error:  # Hold this PR, and still judge the others.
+                            state, why = "pending", "could not reach the owner's inbox, will retry"
+                            print(f"{repo}#{pr['number']}: owner question: {error}", file=sys.stderr)
+                    else:
+                        state, why = "pending", "the owner is asked once the other checks pass"
+                    verdict = state, f"#{pr['number']}: {why}"
+                    if state == "pending":
+                        waiting_days.add(pr["number"])
         verdicts.setdefault(sha, []).append((pr["number"], verdict))
     rank = {"failure": 0, "pending": 1, "success": 2}
     for sha, items in verdicts.items():
@@ -1214,7 +1368,7 @@ def review_status(repo, apply, recovery=None):
             command("gh", "api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", f"state={state}",
                     "-f", f"context={REVIEW_CHECK}", "-f", f"description={description[:140]}",
                     "-f", f"target_url=https://github.com/{repo}/pull/{number}")
-    return out_of_credits
+    return waiting_days
 
 
 def landing_checks(repo, reviewed, hub_repo, gh="gh"):
@@ -1253,10 +1407,10 @@ def finish_hook(repo, number, head, apply):
         print(f"{repo}#{number}: hook PR {outcome}")
 
 
-def auto_merge(repo, apply, out_of_credits=()):
+def auto_merge(repo, apply, waiting_days=()):
     """Enable squash auto-merge on the owner's ready PRs. GitHub merges once the
     required checks pass, Codex's review included in reviewed_repos. A PR that waits
-    days for review credits must not hold the hub's one update turn meanwhile."""
+    days for review credits or the owner must not hold the hub's one update turn meanwhile."""
     required, hub = landing_checks(repo, REVIEWED_REPOS, HUB_REPOSITORY)
     fields = "number,isDraft,autoMergeRequest,baseRefName,headRefOid,mergeStateStatus"
     if hub:
@@ -1299,7 +1453,7 @@ def auto_merge(repo, apply, out_of_credits=()):
             print(f"{repo}#{number}: branch update {'requested' if apply else 'needed'}")
             turn_taken = True
             continue
-        if any(result in PR_FAILED for result in checks.values()) or hub and pr["number"] in out_of_credits:
+        if any(result in PR_FAILED for result in checks.values()) or hub and pr["number"] in waiting_days:
             continue
         if pr.get("autoMergeRequest"):
             turn_taken = hub
@@ -1920,22 +2074,27 @@ def main():
                 continue
             close_merged_claims(repo, prs, by_id, args.apply, failures)
         errors += landing_pass(args.apply)
+        try:
+            withdraw_questions(args.apply)
+        except Exception as error:
+            failures.append(f"Owner questions: {type(error).__name__}")
+            print(f"Owner questions: {error}", file=sys.stderr)
         errors += report_items(failures, existing, conflicts, args.apply, complete=not errors and not unread)
         return finish(errors, args.apply)
 
 
 def landing_pass(apply):
     """Review status, then auto-merge, for each configured repository."""
-    errors, out_of_credits, recovery = 0, {}, {}
+    errors, waiting_days, recovery = 0, {}, {}
     for repo in REVIEWED_REPOS:
         try:
-            out_of_credits[repo] = review_status(repo, apply, recovery)
+            waiting_days[repo] = review_status(repo, apply, recovery)
         except Exception as error:
             errors += 1
             print(f"{repo} {REVIEW_CHECK}: {type(error).__name__}: {error}", file=sys.stderr)
     for repo in PR_REPOS:
         try:
-            auto_merge(repo, apply, out_of_credits.get(repo) or ())
+            auto_merge(repo, apply, waiting_days.get(repo) or ())
         except Exception as error:
             errors += 1
             print(f"{repo} auto-merge: {type(error).__name__}: {error}", file=sys.stderr)

@@ -56,11 +56,11 @@ you. Limit who can add one in the hub's
   any other machine, which can still create the bead. Include the machine that
   runs ops-sync. **Without this key, any machine may dispatch**, and each
   dispatch run says so in its log.
-- `dispatch_review_actors`: machines that may add them only for work you
-  approve. The hub adds the `external-input` label in the same write, and
-  dispatch opens the PR as a draft. Drafts never merge themselves: read the
-  diff, then mark the PR ready or close it. Only a machine in `dispatch_actors`
-  can remove the label. A machine on both lists is treated as review-only.
+- `dispatch_review_actors`: machines that may add them only for work that gets a
+  stricter review. The hub adds the `external-input` label in the same write,
+  and the PR follows the [outside text rules](#work-from-outside-text). Only a
+  machine in `dispatch_actors` can remove the label. A machine on both lists is
+  treated as review-only.
 
 A P1 bug filed with a `repo:` label but no dispatch label is accepted, and the
 hub notes on it that no worker will take it and whether that machine may queue
@@ -72,11 +72,30 @@ If `read_labels` returns only the list of labels, dispatch still runs, but logs
 that it can't tell who may dispatch. Use the command above instead.
 
 A machine without the label can still edit the text of open beads, including
-ones already queued. The draft rule covers work a listed machine queues, and its
-own beads that your answer to a question queues. It doesn't cover its edits to
-beads queued by others. Workers also read whatever logins you gave them, before
-any PR exists. Run them under a separate account (`worker_user` in
+ones already queued. The outside text rules cover work a listed machine queues,
+and its own beads that your answer to a question queues. They don't cover its
+edits to beads queued by others. Workers also read whatever logins you gave
+them, before any PR exists. Run them under a separate account (`worker_user` in
 [Dispatch lifecycle](#dispatch-lifecycle)) with only what they need.
+
+## Work from outside text
+
+Outsiders can write some task text: a Sentry event needs only the app's public
+DSN. Dispatch recognizes it by the `sentry`, `betterstack`, `user-feedback` or
+`external-input` label, or the external reference, and labels the PR
+`external-input`.
+
+- Codex must review the diff, even where `.github/codex-review.json` would skip
+  it. A push that changes the diff needs another review. Findings go back to a
+  worker.
+- If the PR touches sign-in, payments, secrets, deployment or the merge checks,
+  ops-sync asks you in the inbox once Codex and the other checks pass. **Merge
+  it** releases that change, and still counts after a merge from main. **Close
+  it** closes the PR and the task. If you write a comment instead, a worker gets
+  it. A new commit asks again.
+- Where `codex-review` is not a required check on the base branch, the PR stays
+  a draft, and a repair returns a ready one to draft. Read the diff, then mark
+  it ready or close it.
 
 ## Launchd heartbeats
 
@@ -269,15 +288,8 @@ One run starts at most 12 beads. Optional `dispatch.json` settings:
   as `<bead>.patch` beside the local logs and named in the notes. The next run
   starts clean. Nothing needs inspecting before a retry; to reuse the work, run
   `git apply` on the patch.
-- Work from a `sentry`, `betterstack` or `user-feedback` bead opens a draft PR:
-  outsiders can write that text (a Sentry event needs only the app's public
-  DSN), so it never merges itself. So does work queued by a machine in
-  [`dispatch_review_actors`](#who-may-dispatch). Dispatch checks the source
-  label, the `external-input` label and the external reference. Before pushing a
-  repair to a ready PR, dispatch returns it to draft and confirms the same head
-  is still open as a draft. Review the new diff, then mark the draft ready or
-  close it.
-
+- Work from a `sentry`, `betterstack` or `user-feedback` bead follows the
+  [outside text rules](#work-from-outside-text).
 - Dispatch records the Codex session that did the work in
   metadata.worker_session. `claimed_via.session` is the supervisor's own run.
   The default workers use `--ephemeral`, so Codex saves no transcript to open.

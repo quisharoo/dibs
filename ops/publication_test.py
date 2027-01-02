@@ -105,6 +105,23 @@ class Publication(unittest.TestCase):
                 self.assertEqual(self.hub.matching("gh", "pr", "create")[-1][1:][-3:],
                                  ("--draft", "--label", dispatch.EXTERNAL_LABEL))
 
+    def test_external_pr_is_released_only_where_github_enforces_the_review(self):
+        # dotfiles' own workflow merges a ready PR on its tests alone.
+        row = dict(self.row, labels=["sentry", "dispatch"])
+        none = subprocess.CalledProcessError(1, "gh")
+        for context, classic, released in (("codex-review", none, 1), ("validation", none, 0),
+                                           ("other", {"contexts": ["codex-review"]}, 1)):  # onemore's setup
+            self.hub.reply("gh", "api", "repos/org/app/rules/branches/main", value=[
+                {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": context}]}}])
+            self.hub.reply("gh", "api", "repos/org/app/branches/main/protection/required_status_checks", value=classic)
+            self.git("switch", "-q", "--detach", self.sha)
+            (self.root / "example.txt").write_text(context + "\n")
+            with self.subTest(context):
+                self.hub.calls.clear()
+                dispatch.publish(dict(row, id="hub-4" + context[0]), "org/app", self.root, self.sha, self.report)
+                steps = [a[2] for a in self.hub.calls if a[:2] == ("gh", "pr") and a[2] in ("create", "ready")]
+                self.assertEqual(steps, ["create"] + ["ready"] * released)
+
     def test_external_reference_without_source_label_still_opens_draft(self):
         row = dict(self.row, labels=["dispatch"], external_ref="betterstack:monitor:8:recurrence:2")
         dispatch.publish(row, "org/app", self.root, self.sha, self.report)

@@ -79,10 +79,11 @@ def board(*args):
 
 # Sources whose bead text outsiders can write: a Sentry event needs only the
 # app's public DSN, a Better Stack cause comes from a monitored endpoint, and app
-# users write their own feedback. Work
-# dispatched from them opens a draft PR, which ops-sync never arms for
-# auto-merge, so the owner reads the diff before it lands. The hub puts
-# EXTERNAL_LABEL on work from a machine in its policy's dispatch_review_actors.
+# users write their own feedback. A PR
+# dispatched from them carries EXTERNAL_LABEL, so ops-sync requires Codex's review
+# whatever it touches, and the owner's answer in dangerous areas. Where no required
+# check enforces that, the PR stays a draft. The hub puts EXTERNAL_LABEL on work
+# from a machine in its policy's dispatch_review_actors.
 EXTERNAL_SOURCES = {"sentry", "betterstack", "user-feedback"}
 # Marks the PR itself, so a later repair bead (a stuck-PR observation, with
 # no Sentry or Better Stack label of its own) still treats it as external.
@@ -93,6 +94,31 @@ def external_input(row):
     source = (row.get("external_ref") or "").partition(":")[0]
     return (source in EXTERNAL_SOURCES or bool({EXTERNAL_LABEL, *EXTERNAL_SOURCES}.intersection(row.get("labels") or []))
             or bool(row.get("external_pr")))
+
+
+# The required status ops-sync posts from Codex's review. Sync imports the name.
+REVIEW_CHECK = "codex-review"
+
+
+def review_enforced(repo, base="main"):
+    """Whether GitHub itself refuses an unreviewed merge into `base`. Without that, a
+    ready PR can land on tests alone, as dotfiles' own workflow does."""
+    rules = json.loads(call("gh", "api", f"repos/{repo}/rules/branches/{base}"))
+    if any(check["context"] == REVIEW_CHECK for rule in rules if rule["type"] == "required_status_checks"
+           for check in rule["parameters"]["required_status_checks"]):
+        return True
+    try:  # onemore still uses classic protection, which the rules endpoint leaves out.
+        classic = json.loads(call("gh", "api", f"repos/{repo}/branches/{base}/protection/required_status_checks"))
+    except subprocess.CalledProcessError:
+        return False  # None, or unreadable: keep the draft.
+    return REVIEW_CHECK in classic["contexts"]
+
+
+def release_external(row, repo, number):
+    """Mark an external PR ready once it has its label, if GitHub enforces the review.
+    Labelled first: an unlabelled ready PR could pass through the path exemption."""
+    if external_input(row) and review_enforced(repo):
+        call("gh", "pr", "ready", number, "-R", repo)
 
 
 # run-latest executes dispatch.py alone. Sync imports the same parking rules.
@@ -977,6 +1003,9 @@ def repair_target(row, repo, *, before_push=False):
         fields = "state,author,headRefName,headRefOid,isCrossRepository,baseRefName,isDraft,labels"
         return json.loads(call("gh", "pr", "view", number, "-R", repo, "--json", fields))
 
+    def labelled(viewed):
+        return any(label.get("name") == EXTERNAL_LABEL for label in viewed.get("labels") or [])
+
     pr = view()
     if pr["state"] != "OPEN":
         # Only the original stuck-PR observation has this exit condition.
@@ -999,17 +1028,26 @@ def repair_target(row, repo, *, before_push=False):
         raise Refusal("Outside repair scope")
     target = number, branch, pr["headRefOid"]
     row["repair_base"] = pr["baseRefName"]
-    if EXTERNAL_LABEL in {label.get("name") for label in pr.get("labels") or []}:
+    if labelled(pr):
         row["external_pr"] = True
     if before_push:
         if target != row["repair"]:
             raise Refusal("Stale PR repair")
-        # A failed check can return a previously approved draft for repair.
-        # The owner's review covered only the old head.
-        if external_input(row) and not pr["isDraft"]:
+        # Someone approved the old head only. A required review starts again on the new
+        # one by itself; without that, the PR goes back to draft.
+        if external_input(row) and not pr["isDraft"] and not review_enforced(repo, pr["baseRefName"]):
             call("gh", "pr", "ready", number, "--undo", "-R", repo)
-            if view() != dict(pr, isDraft=True):
+            pr = dict(pr, isDraft=True)
+            if view() != pr:
                 raise Refusal("Could not confirm unchanged repair target in draft")
+        # Repairs bypass create_pr. Sync needs the label on the PR before it
+        # sees the new head, even for paths usually exempt from review.
+        if external_input(row) and not labelled(pr):
+            ensure_external_label(repo)
+            call("gh", "pr", "edit", number, "-R", repo, "--add-label", EXTERNAL_LABEL)
+            updated = view()
+            if not labelled(updated) or updated != dict(pr, labels=updated["labels"]):
+                raise Refusal("Could not confirm external label on unchanged repair target")
     return target
 
 
@@ -1221,10 +1259,14 @@ def repair_comment(row, subject):
             f"Fixing: {finding}\nCommit: {subject}\n\nCheck the bead before starting the same fix.")
 
 
+def ensure_external_label(repo):
+    call("gh", "label", "create", EXTERNAL_LABEL, "-R", repo, "--force", "--color", "B60205",
+         "--description", "Dispatched from text outsiders can send; Codex must review each diff")
+
+
 def create_pr(row, repo, root, branch, title, body):
     if external_input(row):
-        call("gh", "label", "create", EXTERNAL_LABEL, "-R", repo, "--force", "--color", "B60205",
-             "--description", "Dispatched from text outsiders can send; the owner reviews each head", cwd=root)
+        ensure_external_label(repo)
     url = call(
         "gh",
         "pr",
@@ -1240,7 +1282,9 @@ def create_pr(row, repo, root, branch, title, body):
         *(["--draft", "--label", EXTERNAL_LABEL] if external_input(row) else []),
         cwd=root,
     )
-    return url.rsplit("/", 1)[1]
+    number = url.rsplit("/", 1)[1]
+    release_external(row, repo, number)
+    return number
 
 
 def park(row, *updates, state=PARK):
@@ -1596,6 +1640,9 @@ def dispatch(row, default, hub_slug=HUB_SLUG):
             if pr:
                 number = str(pr["number"])
                 row["external_pr"] = any(label["name"] == EXTERNAL_LABEL for label in pr["labels"])
+                # The earlier run may have stopped between opening the draft and releasing it.
+                if row["external_pr"] and pr.get("draft"):
+                    release_external(row, repo, number)
             else:
                 branch, subject = branch
                 try:
