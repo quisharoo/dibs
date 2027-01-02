@@ -1003,6 +1003,9 @@ def repair_target(row, repo, *, before_push=False):
         fields = "state,author,headRefName,headRefOid,isCrossRepository,baseRefName,isDraft,labels"
         return json.loads(call("gh", "pr", "view", number, "-R", repo, "--json", fields))
 
+    def labelled(viewed):
+        return any(label.get("name") == EXTERNAL_LABEL for label in viewed.get("labels") or [])
+
     pr = view()
     if pr["state"] != "OPEN":
         # Only the original stuck-PR observation has this exit condition.
@@ -1025,7 +1028,7 @@ def repair_target(row, repo, *, before_push=False):
         raise Refusal("Outside repair scope")
     target = number, branch, pr["headRefOid"]
     row["repair_base"] = pr["baseRefName"]
-    if EXTERNAL_LABEL in {label.get("name") for label in pr.get("labels") or []}:
+    if labelled(pr):
         row["external_pr"] = True
     if before_push:
         if target != row["repair"]:
@@ -1034,8 +1037,17 @@ def repair_target(row, repo, *, before_push=False):
         # one by itself; without that, the PR goes back to draft.
         if external_input(row) and not pr["isDraft"] and not review_enforced(repo, pr["baseRefName"]):
             call("gh", "pr", "ready", number, "--undo", "-R", repo)
-            if view() != dict(pr, isDraft=True):
+            pr = dict(pr, isDraft=True)
+            if view() != pr:
                 raise Refusal("Could not confirm unchanged repair target in draft")
+        # Repairs bypass create_pr. Sync needs the label on the PR before it
+        # sees the new head, even for paths usually exempt from review.
+        if external_input(row) and not labelled(pr):
+            ensure_external_label(repo)
+            call("gh", "pr", "edit", number, "-R", repo, "--add-label", EXTERNAL_LABEL)
+            updated = view()
+            if not labelled(updated) or updated != dict(pr, labels=updated["labels"]):
+                raise Refusal("Could not confirm external label on unchanged repair target")
     return target
 
 
@@ -1247,10 +1259,14 @@ def repair_comment(row, subject):
             f"Fixing: {finding}\nCommit: {subject}\n\nCheck the bead before starting the same fix.")
 
 
+def ensure_external_label(repo):
+    call("gh", "label", "create", EXTERNAL_LABEL, "-R", repo, "--force", "--color", "B60205",
+         "--description", "Dispatched from text outsiders can send; Codex must review each diff")
+
+
 def create_pr(row, repo, root, branch, title, body):
     if external_input(row):
-        call("gh", "label", "create", EXTERNAL_LABEL, "-R", repo, "--force", "--color", "B60205",
-             "--description", "Dispatched from text outsiders can send; Codex must review each diff", cwd=root)
+        ensure_external_label(repo)
     url = call(
         "gh",
         "pr",

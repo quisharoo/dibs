@@ -890,7 +890,12 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         hub.reply("git", "status", value="M helper.py")
         hub.reply("git", "-c", "core.hooksPath=/dev/null", "commit", value="")
         hub.reply("git", "-c", "core.hooksPath=/dev/null", "push", value="")
+        hub.reply("gh", "pr", "edit", "7", "-R", "org/app", "--add-label", d.EXTERNAL_LABEL, value="")
         return hub
+
+    def repair_events(self, hub):
+        return [a[2] if a[0] == "gh" else "push" for a in hub.calls
+                if a[:2] == ("gh", "pr") or a[:4] == ("git", *d.NO_HOOKS, "push")]
 
     def test_external_repair_requires_confirmed_draft_before_push(self):
         target = ("7", "fix/helper", "abc")
@@ -905,7 +910,8 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
         for row, pr, changes, allowed in cases:
             row = dict(row, commit="fix: handle the helper error", holder="pro/dispatch/abc")
             with self.subTest(labels=row["labels"], changes=changes), tempfile.TemporaryDirectory() as tmp:
-                views = iter([pr, dict(pr, **changes)])
+                draft = dict(pr, **changes)
+                views = iter([pr, draft, dict(draft, labels=[dict(name=d.EXTERNAL_LABEL)])])
                 hub = self.repair_checkout()
                 hub.reply("gh", "pr", "view", "7", value=views.__next__)
                 hub.reply("gh", "pr", "ready", "7", "--undo", "-R", "org/app", value="")
@@ -918,23 +924,30 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                             d.publish(*args)
                 for view in hub.matching("gh", "pr", "view"):
                     self.assertIn("isDraft", view[-1])
-                events = [a[2] if a[0] == "gh" else "push" for a in hub.calls
-                          if a[:2] == ("gh", "pr") or a[:4] == ("git", *d.NO_HOOKS, "push")]
-                self.assertEqual(events, ["view", "ready", "view"] + (["comment", "push"] if allowed else []))
+                expected = ["view", "ready", "view"] + (["edit", "view", "comment", "push"] if allowed else [])
+                self.assertEqual(self.repair_events(hub), expected)
 
     def test_external_repair_stays_ready_where_the_review_is_required(self):
         target = ("7", "fix/helper", "abc")
         row = dict(task(repo="org/app", repair_pr="7"), labels=["dispatch", "sentry"], repair=target,
                    commit="fix: handle the helper error", holder="pro/dispatch/abc")
-        hub = self.repair_checkout()
-        hub.reply("gh", "pr", "view", "7", value=dict(
-            state="OPEN", author=dict(login="org"), headRefName=target[1], headRefOid=target[2],
-            baseRefName="main", isCrossRepository=False, isDraft=False))
-        hub.reply("gh", "api", "repos/org/app/branches/main/protection/required_status_checks",
-                  value={"contexts": ["codex-review"]})
-        with tempfile.TemporaryDirectory() as tmp, hub.dispatch(d):
-            self.assertEqual(d.publish(row, "org/app", Path(tmp), "abc", "Fixed"), "7")
-        self.assertEqual(hub.matching("gh", "pr", "ready"), [])
+        pr = dict(state="OPEN", author=dict(login="org"), headRefName=target[1], headRefOid=target[2],
+                  baseRefName="main", isCrossRepository=False, isDraft=False, labels=[dict(name="bug")])
+        labelled = dict(pr, labels=[*pr["labels"], dict(name=d.EXTERNAL_LABEL)])
+        for observed, allowed in ((pr, False), (dict(labelled, headRefOid="def"), False), (labelled, True)):
+            with self.subTest(observed=observed), tempfile.TemporaryDirectory() as tmp:
+                hub = self.repair_checkout()
+                hub.reply("gh", "pr", "view", "7", value=iter([pr, observed]).__next__)
+                hub.reply("gh", "api", "repos/org/app/branches/main/protection/required_status_checks",
+                          value={"contexts": ["codex-review"]})
+                with hub.dispatch(d):
+                    args = dict(row), "org/app", Path(tmp), "abc", "Fixed"
+                    if allowed:
+                        self.assertEqual(d.publish(*args), "7")
+                    else:
+                        with self.assertRaises(d.Refusal):
+                            d.publish(*args)
+                self.assertEqual(self.repair_events(hub), ["view", "edit", "view"] + (["comment", "push"] if allowed else []))
 
     def test_repair_existing_branch(self):
         row = dict(task(), external_ref="github:org/app:pr:7")
