@@ -90,7 +90,7 @@ class Hub:
             bead = self.beads[args[2]]
             bead.update(assignee="pro", status="in_progress")
             return [bead]
-        if args[:2] == ("bdh", "list"):
+        if args[:2] == ("bdh", "list") or args[:3] == ("bdh", "gate", "list"):
             return []
         if args[0] == "bdh" and args[1] in ("create", "update", "close", "gate", "unclaim", "reopen"):
             self.writes.append(args[:3])
@@ -135,7 +135,7 @@ class Hub:
             return self.views[args[-1] if "--" in args else args[3]]
         if args[:3] == ("gh", "pr", "create"):
             return f"https://github.com/{args[args.index('-R') + 1]}/pull/42"
-        if args[:3] in (("gh", "label", "create"), ("gh", "pr", "comment")):
+        if args[:3] in (("gh", "label", "create"), ("gh", "pr", "comment"), ("gh", "pr", "ready")):
             return ""
         if args[:2] == ("gh", "api"):
             if any(part in path for part in ("/pulls?", "/git/matching-refs/", "/rules/", "/annotations?")):

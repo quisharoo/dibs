@@ -838,6 +838,101 @@ class AutoMerge(unittest.TestCase):
             self.assertEqual([(w["state"], w["context"]) for w in writes], [(expected, "codex-review")],
                              (review, threads, more))
 
+    def external(self, files, gates=(), diffs=None, **changes):
+        """Run one pass over a PR dispatched from outside text. Returns its status, hub writes and waits."""
+        candidate = pr(**{**dict(headRefOid="abc", baseRefName="main", baseRefOid="base-sha",
+                                 headRefName="dispatch/hub-9x.2-0123456789", body="Stops the crash, see #12.\n\nBead: hub-9x.2",
+                                 author={"login": sync.AUTO_MERGE_AUTHOR}, labels=[{"name": "external-input"}]), **changes})
+        review = {"review": None} if changes.get("unreviewed") else {}
+        _, writes, _, _ = self.gh([candidate], files=files, scope=json.dumps({"paths": ["src/*"]}), **review)
+        answer, asked = sync.command, []
+
+        def hub(*args, parse=True):
+            if args[:3] == ("bdh", "gate", "list"):
+                if gates is None:
+                    raise RuntimeError("hub down")
+                return list(gates)
+            if args[0] == "bdh" or args[:3] == ("gh", "pr", "close"):
+                asked.append(args)
+                return ""
+            return answer(*args, parse=parse)
+        sync.command = hub
+        with patch.object(sync, "review_patch", lambda repo, base, head: (diffs or {}).get(head)):
+            waits = sync.review_status("o/r", True)
+        status, = [w for w in writes if "state" in w]
+        return status, asked, waits
+
+    def question(self, sha="abc", **changes):
+        reason = json.dumps({"details": [f"https://github.com/o/r/pull/7 at commit {sha}"]})
+        return dict({"id": "hub-gate1", "status": "closed", "created_at": "2027-01-02T00:00:00Z",
+                     "description": f"Ad-hoc gate blocking hub-9x.2\n\nReason: {reason}"}, **changes)
+
+    def test_outside_text_never_passes_through_the_path_exemption(self):
+        # onemore#4015 was green with no review: it changed no path on the repo's list.
+        status, asked, _ = self.external(["app/Score.swift"], unreviewed=True)
+        self.assertEqual(status["state"], "pending")
+        self.assertIn("has not finished", status["description"])
+        status, asked, waits = self.external(["app/Score.swift", "docs/auth.md"])
+        self.assertEqual((status["state"], asked, waits), ("success", [], set()))
+        status, _, _ = self.external(["app/Score.swift"], unreviewed=True, labels=[])
+        self.assertIn("changes no path", status["description"])
+
+    def test_outside_text_in_a_dangerous_area_asks_the_owner_once(self):
+        for path in (".github/workflows/ci.yml", "app/AuthClient.swift", "app/Subscriptions/Trial.swift",
+                     "config/.env.example", "render.yaml", "tools/AGENTS.md"):
+            with self.subTest(path):
+                status, asked, waits = self.external(["app/Score.swift", path])
+                self.assertEqual((status["state"], waits), ("pending", {7}))
+                (call,) = asked
+                self.assertEqual(call[:5], ("bdh", "gate", "create", "--type=human", "--blocks"))
+                self.assertEqual(call[5], "hub-9x.2")
+                ask = json.loads(call[call.index("--reason") + 1])
+                self.assertEqual([o["label"] for o in ask["options"] if o.get("recommended")], ["Merge it"])
+                self.assertNotIn("#", " ".join(ask["details"]))
+        status, asked, _ = self.external(None)
+        self.assertEqual((status["state"], len(asked)), ("pending", 1), "unknown files count as dangerous")
+        for changes in (dict(unreviewed=True), dict(statusCheckRollup=[check("validation", "FAILURE")]),
+                        dict(headRefName="fix/it")):
+            status, asked, _ = self.external(["render.yaml"], **changes)
+            self.assertEqual((status["state"], asked), ("pending", []), changes)
+        status, asked, _ = self.external(["render.yaml"], [self.question(status="open")])
+        self.assertEqual((status["state"], asked), ("pending", []))
+
+    def test_only_the_owners_signed_answer_for_this_head_releases_it(self):
+        merge = "Accepted the recommendation: Merge it. This exact version merges."
+        for gate, state, calls in [
+                (self.question(close_reason=merge + " (answered by owner)"), "success", 0),
+                (self.question(close_reason=merge), "pending", 1),                                  # any client can write this
+                (self.question("01d", close_reason=merge + " (answered by owner)"), "pending", 1),  # an earlier head
+                (self.question(close_reason="Owner answered: Merge it after Friday (answered by owner)"), "failure", 0),
+                (self.question(close_reason="The owner answered. See this gate\u2019s notes for the full answer."), "failure", 0)]:
+            with self.subTest(gate["close_reason"]):
+                status, asked, _ = self.external(["render.yaml"], [gate])
+                self.assertEqual((status["state"], len(asked)), (state, calls))
+        # Taking in main keeps the approval; an edit to the change does not.
+        earlier = [self.question("01d", close_reason=merge + " (answered by owner)")]
+        same, edited = ("01d", "net", ["01d"]), ("01d", "other", ["01d"])
+        for before, state, calls in ((same, "success", 0), (edited, "pending", 1)):
+            status, asked, _ = self.external(["render.yaml"], earlier,
+                                             diffs={"01d": before, "abc": ("abc", "net", ["abc"])})
+            self.assertEqual((status["state"], len(asked)), (state, calls))
+        status, asked, waits = self.external(["render.yaml"], None)
+        self.assertEqual((status["state"], asked, waits), ("pending", [], {7}), "hold it while the hub is down")
+        status, asked, _ = self.external(["render.yaml"], [self.question(
+            close_reason="Owner chose: Close it. The change is dropped. (answered by owner)")])
+        self.assertEqual((status["state"], asked), ("failure", [("gh", "pr", "close", "7", "-R", "o/r")]))
+
+    def test_questions_about_a_settled_or_changed_pr_are_withdrawn(self):
+        for view, withdrawn in [(dict(state="OPEN", headRefOid="abc"), 0), (dict(state="OPEN", headRefOid="def"), 1),
+                                (dict(state="MERGED", headRefOid="abc"), 1)]:
+            hub = Hub(views={"7": view})
+            hub.reply("bdh", "gate", "list", value=[self.question(status="open"), {"id": "hub-x", "status": "open",
+                                                                                 "description": "Another question"}])
+            with patch.object(sync, "command", hub):
+                sync.withdraw_questions(True)
+            self.assertEqual(len(hub.matching("bdh", "gate", "resolve", "hub-gate1")), withdrawn, view)
+            self.assertFalse(hub.matching("bdh", "gate", "resolve", "hub-x"))
+
     def test_only_the_exact_codex_logins_can_clear_a_review(self):
         head = "a" * 40
         receipt = ("codex-review-receipt:v1 Didn't find any major issues "

@@ -909,7 +909,7 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 hub = self.repair_checkout()
                 hub.reply("gh", "pr", "view", "7", value=views.__next__)
                 hub.reply("gh", "pr", "ready", "7", "--undo", "-R", "org/app", value="")
-                with hub.dispatch(d):
+                with hub.dispatch(d):  # No required codex-review here, so a ready PR returns to draft.
                     args = row, "org/app", Path(tmp), "abc", "Fixed"
                     if allowed:
                         self.assertEqual(d.publish(*args), "7")
@@ -921,6 +921,20 @@ Path(sys.argv[2]).write_text(json.dumps(dict(prompt=sys.stdin.read(), data=data)
                 events = [a[2] if a[0] == "gh" else "push" for a in hub.calls
                           if a[:2] == ("gh", "pr") or a[:4] == ("git", *d.NO_HOOKS, "push")]
                 self.assertEqual(events, ["view", "ready", "view"] + (["comment", "push"] if allowed else []))
+
+    def test_external_repair_stays_ready_where_the_review_is_required(self):
+        target = ("7", "fix/helper", "abc")
+        row = dict(task(repo="org/app", repair_pr="7"), labels=["dispatch", "sentry"], repair=target,
+                   commit="fix: handle the helper error", holder="pro/dispatch/abc")
+        hub = self.repair_checkout()
+        hub.reply("gh", "pr", "view", "7", value=dict(
+            state="OPEN", author=dict(login="org"), headRefName=target[1], headRefOid=target[2],
+            baseRefName="main", isCrossRepository=False, isDraft=False))
+        hub.reply("gh", "api", "repos/org/app/branches/main/protection/required_status_checks",
+                  value={"contexts": ["codex-review"]})
+        with tempfile.TemporaryDirectory() as tmp, hub.dispatch(d):
+            self.assertEqual(d.publish(row, "org/app", Path(tmp), "abc", "Fixed"), "7")
+        self.assertEqual(hub.matching("gh", "pr", "ready"), [])
 
     def test_repair_existing_branch(self):
         row = dict(task(), external_ref="github:org/app:pr:7")

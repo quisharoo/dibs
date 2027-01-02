@@ -63,11 +63,20 @@ Status: Accepted 2026-12-14 (owner, hub-segw.7, onemore#3210, beads-hub#61)
   review only while every commit on it is that author's, made and signed by
   GitHub. Any other commit, a merge of the base branch included, needs a review
   of the head, which ops-sync requests (hub-u6rm2).
-- Exception: work dispatched from text outsiders can write (Sentry, Better
-  Stack), or by a machine in the policy's `dispatch_review_actors`, opens a
-  draft PR, which never merges itself, so the owner reads it before it lands.
-  Dispatch files no human gates (owner, 2026-12-22, hub-e28k6). Stuck-PR beads
-  keep a PR's title and branch fenced in the description.
+- Work dispatched from text outsiders can write (Sentry, Better Stack, user
+  feedback), or by a machine in the policy's `dispatch_review_actors`, carries
+  the `external-input` label. Codex must review its diff whatever paths it
+  touches: `.github/codex-review.json` exempts none of it. It opens ready and
+  lands like any other PR (owner, 2027-01-02, hub-ylcvt).
+- Such a PR that touches a dangerous area (`OWNER_AREAS` in `ops/sync.py`:
+  sign-in, payments, secrets, deployment, the merge checks) also needs the
+  owner. Once Codex and the other checks pass, ops-sync asks one plain question
+  in the inbox and keeps `codex-review` pending. Only an answer signed by the
+  owner page, about that exact diff, releases it. Dispatch itself still files no
+  human gates (owner, 2026-12-22, hub-e28k6).
+- In a repo where `codex-review` is not a required check, nothing would enforce
+  that review, so the PR stays a draft.
+- Stuck-PR beads keep a PR's title and branch fenced in the description.
 
 ## Owner merge when review is unavailable
 
@@ -157,6 +166,12 @@ requirements, not guarantees of the current automation.
 
 ## History
 
+- 2027-01-02: Codex replaced the owner as the reader of PRs from outside text
+  (hub-ylcvt). The owner does not read diffs, so the draft rule added a wait and
+  no check: onemore#3997 waited almost nine hours and merged two minutes after
+  it was marked ready. onemore#4015 had a green `codex-review` only because the
+  path list exempted it. Accepted risk: a forged report that misleads both the
+  worker and Codex can land outside the dangerous areas.
 - 2026-12-16: the repo, not ops-sync, owns which paths need Codex. onemore's
   rules said only sensitive changes, but every PR waited on `codex-review`.
 - 2026-12-16: ops-sync asks Codex to re-review a changed diff and carries the
