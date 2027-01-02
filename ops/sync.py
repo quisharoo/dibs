@@ -1146,19 +1146,30 @@ def owner_questions():
 QUESTION_SUBJECT = r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+) at commit ([0-9a-f]+)"
 
 
+def merge_outcome(subject):
+    return f"Merge {subject}."
+
+
+def close_outcome(subject):
+    return f"Drop {subject} and close its task."
+
+
 def owner_verdict(repo, pr, areas, apply):
     """Ask the owner once about this diff, then follow the signed answer."""
     number, sha = pr["number"], pr["headRefOid"]
     subject = f"https://github.com/{repo}/pull/{number} at commit {sha}"
-    approved = f"Accepted the recommendation: {MERGE_IT}."
     for asked, gate in owner_questions():
+        # The description is editable. The owner page copies the chosen outcome
+        # into the protected close reason, so require the exact subject there too.
+        reason = gate.get("close_reason") or ""
+        signature = SIGNED_ANSWER.search(reason)
+        answer = reason[:signature.start()].rstrip() if signature else ""
+        approved = answer == f"Accepted the recommendation: {MERGE_IT}. {merge_outcome(asked)}"
         if asked != subject:
             # Taking in main moves the head, not the change: the approval carries
             # over, as a clean Codex review does.
             source, other, earlier = re.fullmatch(QUESTION_SUBJECT, asked).groups()
-            reason = gate.get("close_reason") or ""
-            if ((source, other) == (repo, str(number)) and gate["status"] == "closed"
-                    and reason.startswith(approved) and SIGNED_ANSWER.search(reason)):
+            if (source, other) == (repo, str(number)) and gate["status"] == "closed" and approved:
                 before = review_patch(repo, pr["baseRefOid"], earlier)
                 after = review_patch(repo, pr["baseRefOid"], sha) if before else None
                 if after and same_patches(repo, before, after):
@@ -1166,18 +1177,19 @@ def owner_verdict(repo, pr, areas, apply):
             continue
         if gate["status"] != "closed":
             return "pending", f"waiting for the owner's answer to {gate['id']}"
-        reason = gate.get("close_reason") or ""
         if reason.startswith("The owner answered."):  # Too long for the reason: the words are in the task.
             return "failure", f"the owner answered in words, see {gate['id']}"
-        if not SIGNED_ANSWER.search(reason):
+        if not signature:
             continue  # Withdrawn by a client: no one has answered.
-        if reason.startswith(approved):
+        if approved:
             return "success", f"Codex found no problems and the owner approved it in {gate['id']}"
-        if reason.startswith(f"Owner chose: {CLOSE_IT}."):
+        if answer == f"Owner chose: {CLOSE_IT}. {close_outcome(asked)}":
             print(f"{repo}#{number}: closing, the owner declined it in {gate['id']}")
             if apply:
                 command("gh", "pr", "close", str(number), "-R", repo, parse=False)
             return "failure", f"the owner declined it in {gate['id']}"
+        if answer.startswith((f"Accepted the recommendation: {MERGE_IT}.", f"Owner chose: {CLOSE_IT}.")):
+            continue  # A different subject or a legacy answer without one. Ask again.
         return "failure", safe(f"{gate['id']}: {reason}")
     # Dispatch names the branch. The PR's text comes from the worker.
     bead = re.match(rf"dispatch/({BEAD_ID_PATTERN})-", pr.get("headRefName") or "")
@@ -1192,9 +1204,8 @@ def owner_verdict(repo, pr, areas, apply):
                "Codex found no problems and the tests pass.",
         "you_do": "nothing, just decide",
         "options": [
-            {"label": MERGE_IT, "outcome": "This version merges. If the change is edited, you are asked again.",
-             "recommended": True},
-            {"label": CLOSE_IT, "outcome": "The change is dropped and its task closes.", "close": "wont_do"}],
+            {"label": MERGE_IT, "outcome": merge_outcome(subject), "recommended": True},
+            {"label": CLOSE_IT, "outcome": close_outcome(subject), "close": "wont_do"}],
         "details": ["In the worker's words: " + plain((pr.get("body") or "").split("\n\nBead: ")[0]
                                                       or pr.get("title") or "no description"), subject],
     }
@@ -1325,9 +1336,12 @@ def review_status(repo, apply, recovery=None):
             # Codex skips an exempt author's PR when it opens, so ask once someone else commits to it.
             if pending and not limited and apply and author in REVIEW_EXEMPT and settled(repo, pr, required_checks(repo)):
                 request_review(repo, pr["number"], sha)
-            if external and not blockers and not pr.get("isDraft"):
+            if external and not blockers:
                 areas = owner_areas(changed_names(repo, pr.get("baseRefOid"), sha))
-                if areas:
+                # Marking ready leaves the commit and its required status intact.
+                if areas and pr.get("isDraft"):
+                    verdict = "pending", f"#{pr['number']}: waiting for ready status before asking the owner"
+                elif areas:
                     if required_names is None:
                         required_names = required_checks(repo)
                     if required_checks_pass(pr, required_names - {REVIEW_CHECK}):

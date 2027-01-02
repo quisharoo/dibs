@@ -844,7 +844,8 @@ class AutoMerge(unittest.TestCase):
                                  headRefName="dispatch/hub-9x.2-0123456789", body="Stops the crash, see #12.\n\nBead: hub-9x.2",
                                  author={"login": sync.AUTO_MERGE_AUTHOR}, labels=[{"name": "external-input"}]), **changes})
         review = {"review": None} if changes.get("unreviewed") else {}
-        _, writes, _, _ = self.gh([candidate], files=files, scope=json.dumps({"paths": ["src/*"]}), **review)
+        _, writes, _, _ = self.gh([candidate], files=files, reviewed=candidate["headRefOid"],
+                                   scope=json.dumps({"paths": ["src/*"]}), **review)
         answer, asked = sync.command, []
 
         def hub(*args, parse=True):
@@ -898,19 +899,45 @@ class AutoMerge(unittest.TestCase):
         status, asked, _ = self.external(["render.yaml"], [self.question(status="open")])
         self.assertEqual((status["state"], asked), ("pending", []))
 
+    def test_sensitive_draft_cannot_carry_success_into_ready(self):
+        for files in (["hub/policy.js"], None):
+            status, asked, _ = self.external(files, isDraft=True)
+            self.assertEqual((status["state"], asked), ("pending", []))
+        status, asked, _ = self.external(["app/Score.swift"], isDraft=True)
+        self.assertEqual((status["state"], asked), ("success", []))
+
+    def test_editing_the_question_cannot_retarget_a_signed_decision(self):
+        _, [call], _ = self.external(["hub/policy.js"], headRefOid="01d")
+        ask = json.loads(call[call.index("--reason") + 1])
+        for option in ask["options"]:
+            prefix = "Accepted the recommendation" if option.get("recommended") else "Owner chose"
+            answer = f"{prefix}: {option['label']}. {option['outcome']} (answered by owner)"
+            gate = self.question("01d", close_reason=answer)
+            status, _, _ = self.external(["hub/policy.js"], [gate], headRefOid="01d")
+            self.assertEqual(status["state"], "success" if option.get("recommended") else "failure")
+            for described in ("01d", "abc"):
+                gate = self.question(described, close_reason=answer)
+                status, asked, _ = self.external(["hub/policy.js"], [gate])
+                self.assertEqual(status["state"], "pending")
+                self.assertEqual(asked[0][:3], ("bdh", "gate", "create"))
+
     def test_only_the_owners_signed_answer_for_this_head_releases_it(self):
-        merge = "Accepted the recommendation: Merge it. This exact version merges."
+        subject = "https://github.com/o/r/pull/7 at commit abc"
+        merge = f"Accepted the recommendation: Merge it. Merge {subject}."
+        prior = merge.replace("abc.", "01d.") + " (answered by owner)"
         for gate, state, calls in [
                 (self.question(close_reason=merge + " (answered by owner)"), "success", 0),
                 (self.question(close_reason=merge), "pending", 1),                                  # any client can write this
-                (self.question("01d", close_reason=merge + " (answered by owner)"), "pending", 1),  # an earlier head
+                (self.question("01d", close_reason=prior), "pending", 1),
+                (self.question(close_reason="Accepted the recommendation: Merge it. This version merges. (answered by owner)"),
+                 "pending", 1),
                 (self.question(close_reason="Owner answered: Merge it after Friday (answered by owner)"), "failure", 0),
                 (self.question(close_reason="The owner answered. See this gate\u2019s notes for the full answer."), "failure", 0)]:
             with self.subTest(gate["close_reason"]):
                 status, asked, _ = self.external(["render.yaml"], [gate])
                 self.assertEqual((status["state"], len(asked)), (state, calls))
         # Taking in main keeps the approval; an edit to the change does not.
-        earlier = [self.question("01d", close_reason=merge + " (answered by owner)")]
+        earlier = [self.question("01d", close_reason=prior)]
         same, edited = ("01d", "net", ["01d"]), ("01d", "other", ["01d"])
         for before, state, calls in ((same, "success", 0), (edited, "pending", 1)):
             status, asked, _ = self.external(["render.yaml"], earlier,
@@ -919,7 +946,7 @@ class AutoMerge(unittest.TestCase):
         status, asked, waits = self.external(["render.yaml"], None)
         self.assertEqual((status["state"], asked, waits), ("pending", [], {7}), "hold it while the hub is down")
         status, asked, _ = self.external(["render.yaml"], [self.question(
-            close_reason="Owner chose: Close it. The change is dropped. (answered by owner)")])
+            close_reason=f"Owner chose: Close it. Drop {subject} and close its task. (answered by owner)")])
         self.assertEqual((status["state"], asked), ("failure", [("gh", "pr", "close", "7", "-R", "o/r")]))
 
     def test_questions_about_a_settled_or_changed_pr_are_withdrawn(self):
